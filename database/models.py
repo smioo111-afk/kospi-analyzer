@@ -129,6 +129,8 @@ class Database:
                 stoploss_price INTEGER DEFAULT 0,
                 stoploss_pct REAL DEFAULT 0,
                 atr REAL DEFAULT 0,
+                forward_per REAL DEFAULT 0,
+                forward_eps INTEGER DEFAULT 0,
                 UNIQUE(analysis_date, stock_code)
             );
 
@@ -192,6 +194,8 @@ class Database:
                 op_income_growth REAL DEFAULT 0,
                 foreign_net_buy_days INTEGER DEFAULT 0,
                 stoploss_price INTEGER DEFAULT 0,
+                forward_per REAL DEFAULT 0,
+                forward_eps INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
                 UNIQUE(report_date, stock_code)
             );
@@ -336,6 +340,17 @@ class Database:
             "ADD COLUMN rcept_no TEXT DEFAULT ''",
             "ALTER TABLE financial_metrics "
             "ADD COLUMN rcept_dt TEXT DEFAULT ''",
+            # P3-3: forward PER / EPS 영속화. 분기 데이터로 추정한 값을
+            # /stock 상세에서 trailing과 함께 표시하기 위함. 컬럼 없으면
+            # get_stock_score → formatter 경로에서 0으로 떨어져 표시 누락.
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN forward_per REAL DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN forward_eps INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN forward_per REAL DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN forward_eps INTEGER DEFAULT 0",
         ):
             try:
                 conn.execute(ddl)
@@ -475,8 +490,9 @@ class Database:
                         signal, signal_label, reason,
                         current_price, market_cap, per, pbr,
                         roe, operating_margin, debt_ratio, dividend_yield,
-                        stoploss_price, stoploss_pct, atr)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        stoploss_price, stoploss_pct, atr,
+                        forward_per, forward_eps)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         analysis_date,
                         code,
@@ -501,6 +517,8 @@ class Database:
                         sl.get("effective_stoploss", 0),
                         sl.get("effective_stoploss_pct", 0),
                         sl.get("atr", 0),
+                        sig.get("forward_per", 0),
+                        sig.get("forward_eps", 0),
                     ),
                 )
                 count += 1
@@ -1231,8 +1249,9 @@ class Database:
                         value_score, financial_score, growth_score,
                         momentum_score, quality_score,
                         per, pbr, roe, revenue_growth, op_income_growth,
-                        foreign_net_buy_days, stoploss_price)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        foreign_net_buy_days, stoploss_price,
+                        forward_per, forward_eps)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         report_date,
                         stock.get("stock_code", ""),
@@ -1257,6 +1276,8 @@ class Database:
                         stock.get("op_income_growth", 0),
                         stock.get("foreign_net_buy_days", 0),
                         stock.get("stoploss_price", 0),
+                        stock.get("forward_per", 0),
+                        stock.get("forward_eps", 0),
                     ),
                 )
                 count += 1

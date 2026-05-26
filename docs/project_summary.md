@@ -229,8 +229,8 @@ RANK_DROP_THRESHOLD = -4         # 4계단 이상 하락
 
 #### 테이블 (스키마는 `_init_tables`에 모두 정의)
 - `analysis_results`: 일별 분석 결과 (top_10, warnings, stats JSON)
-- `stock_scores`: 종목별 일별 스코어 (24 cols, **`fair_value_*` / `week52_position` / `foreign_net_buy_5d` 미저장**)
-- `daily_report_log`: TOP 10 스냅샷 (rank + fair_value 포함)
+- `stock_scores`: 종목별 일별 스코어 (26 cols, **`fair_value_*` / `week52_position` / `foreign_net_buy_5d` 미저장**, P3-3: `forward_per`/`forward_eps` 포함)
+- `daily_report_log`: TOP 10 스냅샷 (rank + fair_value + P3-3 `forward_per`/`forward_eps`)
 - `financial_metrics`: 연도별 재무 지표 (33 cols, FCF/EBITDA/sector 포함)
 - `portfolio`: 매수 이력 (stock_code, buy_price, quantity, buy_date, is_sold)
 - `watchlist`, `stock_master`, `sector_averages`
@@ -465,6 +465,7 @@ RANK_DROP_THRESHOLD = -4         # 4계단 이상 하락
 - 사후 재분류 시 buy_state가 모두 "데이터 부족" AVOID로 떨어짐
 - 라이브 흐름은 **scorer 결과 in-memory dict**를 직접 분류기에 전달 → 정상 작동
 - 현재 의도적 설계 (DB 스키마 변경 금지 원칙)
+- **P3-3 (2026-05-26)**: `forward_per`/`forward_eps`은 영속화 추가 (idempotent ALTER 마이그레이션). `/stock` 상세 화면에서 trailing+forward 동시 표시 가능. 한계 목록에서 제외.
 
 ### 10.2 FCF 음수 처리
 `fcf <= 0` 시 quality_score = 0점 (즉시 default). 이는 다음 케이스에 시스템적 페널티:
