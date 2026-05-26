@@ -233,3 +233,151 @@ def test_growth_score_normal_profit_no_penalty(engine: ScoringEngine) -> None:
     out = engine._calc_growth_score(fin)
     assert out["total_penalties"] == 0
     assert out["penalty_reasons"] == []
+
+
+# ================================================================
+# Forward PER 추정 + 점수 반영 (옵션 B)
+# ================================================================
+def _base_price(per: float = 15.0, market_cap: int = 100_000_000_000,
+                price: int = 10_000, pbr: float = 1.0,
+                sector: str = "기타") -> dict:
+    return {
+        "stock_code": "TEST", "current_price": price,
+        "market_cap": market_cap, "per": per, "pbr": pbr,
+        "sector": sector, "dividend_yield": 0.0,
+    }
+
+
+def _base_fin(net_income: int = 5_000_000_000, sector: str = "기타",
+              op_growth: float = 10.0) -> dict:
+    return {
+        "stock_code": "TEST", "sector": sector,
+        "net_income": net_income,
+        "operating_income": int(net_income * 1.2),
+        "revenue": int(net_income * 20),
+        "op_income_growth_yoy": op_growth,
+        "ebitda": int(net_income * 1.5),
+        "total_liabilities": 50_000_000_000,
+        "cash_equivalents": 10_000_000_000,
+        "dividend_yield": 0.0,
+    }
+
+
+def test_forward_eps_estimation_ttm(engine: ScoringEngine) -> None:
+    """연간 + 분기 모두 있을 때 TTM 공식이 적용된다."""
+    price = _base_price(per=15.0, market_cap=100_000_000_000, price=10_000)
+    fin = _base_fin(net_income=5_000_000_000)
+    # 분기 YoY 두 배 — TTM = 5B + (2B-1B) = 6B
+    q = {"net_income": 2_000_000_000, "prev_net_income": 1_000_000_000}
+    eps, fwd_per = engine._estimate_forward_per(price, fin, q)
+    # shares = 100B/10K = 10M, forward EPS = 6B/10M = 600
+    assert eps == 600
+    assert fwd_per == round(10_000 / 600, 2)
+
+
+def test_forward_eps_estimation_x4_fallback(engine: ScoringEngine) -> None:
+    """연간 결측 시 분기 ×4 폴백."""
+    price = _base_price(market_cap=100_000_000_000, price=10_000)
+    fin = _base_fin(net_income=0)  # 연간 없음
+    q = {"net_income": 2_000_000_000, "prev_net_income": 1_000_000_000}
+    eps, fwd_per = engine._estimate_forward_per(price, fin, q)
+    # forward = 2B × 4 = 8B; shares = 10M; EPS = 800
+    assert eps == 800
+    assert fwd_per == round(10_000 / 800, 2)
+
+
+def test_forward_eps_fallback_when_loss(engine: ScoringEngine) -> None:
+    """forward 추정이 음수 → None 반환 (trailing fallback)."""
+    price = _base_price()
+    fin = _base_fin(net_income=2_000_000_000)
+    # 분기 적자 큼: TTM = 2B + (-5B - 1B) = -4B → None
+    q = {"net_income": -5_000_000_000, "prev_net_income": 1_000_000_000}
+    eps, fwd_per = engine._estimate_forward_per(price, fin, q)
+    assert eps == 0
+    assert fwd_per is None
+
+
+def test_forward_eps_none_when_no_quarterly(engine: ScoringEngine) -> None:
+    """분기 데이터 없으면 (0, None) 반환."""
+    price = _base_price()
+    fin = _base_fin()
+    eps, fwd_per = engine._estimate_forward_per(price, fin, None)
+    assert eps == 0
+    assert fwd_per is None
+
+
+def test_forward_eps_rejects_outlier(engine: ScoringEngine) -> None:
+    """forward PER > 1000 (분모가 거의 0) → None."""
+    # 거대한 시총 / 작은 분기 이익 → 극단 PER
+    price = _base_price(market_cap=10_000_000_000_000, price=100_000)
+    fin = _base_fin(net_income=0)
+    q = {"net_income": 1_000_000, "prev_net_income": 0}  # 매우 작음 + 연간0
+    eps, fwd_per = engine._estimate_forward_per(price, fin, q)
+    assert fwd_per is None
+
+
+def test_per_score_uses_max_of_trailing_and_forward(
+    engine: ScoringEngine,
+) -> None:
+    """trailing PER 높지만 forward 낮으면 forward 점수 채택."""
+    # trailing per=20 (per_score=1), forward 낮으면 만점
+    price = _base_price(per=20.0, market_cap=100_000_000_000, price=10_000)
+    fin = _base_fin(net_income=30_000_000_000)  # forward 강세
+    q = {"net_income": 10_000_000_000, "prev_net_income": 2_000_000_000}
+    # TTM = 30B + (10B - 2B) = 38B; shares 10M; EPS = 3800; fwd_per ≈ 2.6
+    out = engine._calc_value_score(price, fin, q)
+    # PER 임계 (5.0,4) → forward 2.6 < 5.0 → 만점 4
+    assert out["forward_per_score"] == 4
+    assert out["trailing_per_score"] == 1
+    assert out["per_score"] == 4  # max
+
+
+def test_per_score_fallback_when_no_quarterly(
+    engine: ScoringEngine,
+) -> None:
+    """분기 데이터 없으면 trailing 점수가 그대로 적용된다."""
+    price = _base_price(per=20.0)
+    fin = _base_fin()
+    out = engine._calc_value_score(price, fin, None)
+    # trailing PER=20: 임계 (25.0,1) → 1점
+    assert out["per_score"] == 1
+    assert out["forward_per"] == 0.0
+    assert out["forward_eps"] == 0
+
+
+def test_per_score_no_downgrade_on_worse_forward(
+    engine: ScoringEngine,
+) -> None:
+    """forward가 trailing보다 더 나빠도 점수 하향되지 않는다 (max)."""
+    # trailing per=4.5 (만점, < 5.0 임계), forward가 더 높아도 4점 유지
+    price = _base_price(per=4.5, market_cap=100_000_000_000, price=10_000)
+    fin = _base_fin(net_income=5_000_000_000)
+    # 분기 적자 추세 — TTM = 5B + (500M - 2B) = 3.5B → EPS 350 → fwd_per ≈ 28.6
+    q = {"net_income": 500_000_000, "prev_net_income": 2_000_000_000}
+    out = engine._calc_value_score(price, fin, q)
+    assert out["trailing_per_score"] == 4
+    assert out["forward_per_score"] <= 1  # 매우 나쁨
+    assert out["per_score"] == 4  # max=trailing 유지 (가치 함정 보호)
+
+
+def test_calculate_score_accepts_quarterly(engine: ScoringEngine) -> None:
+    """calculate_score가 quarterly_data 인자를 받고 결과에 forward_per를 포함한다."""
+    price = _base_price(per=20.0, market_cap=100_000_000_000, price=10_000)
+    fin = _base_fin(net_income=20_000_000_000)
+    q = {"net_income": 10_000_000_000, "prev_net_income": 4_000_000_000}
+    res = engine.calculate_score(price, fin, [], quarterly_data=q)
+    assert "forward_per" in res
+    assert res["forward_per"] > 0
+    assert res["per"] == 20.0
+
+
+def test_calculate_score_no_quarterly_unchanged(
+    engine: ScoringEngine,
+) -> None:
+    """quarterly_data 미지정 시 기존 동작 보존 (forward_per=0)."""
+    price = _base_price(per=20.0)
+    fin = _base_fin()
+    res_old = engine.calculate_score(price, fin, [])
+    res_new = engine.calculate_score(price, fin, [], quarterly_data=None)
+    assert res_old["total_score"] == res_new["total_score"]
+    assert res_new["forward_per"] == 0.0

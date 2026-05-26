@@ -39,8 +39,8 @@ DART API ┼─→ collectors ┼─ signals (신호 판정)       ├─ stock_
 - `_determine_target_codes()`: 분석 대상 코드 결정 (포트폴리오 + 워치리스트 + TOP)
 - `run_daily_analysis()` (가장 큰 함수, ~600줄): 6단계
   1. 가격/투자자 수급 일괄 수집 (KIS async)
-  2. 일봉 차트 60일 + DART 재무
-  3. scorer.score_all_stocks → scored_list
+  2. 일봉 차트 60일 + DART 재무 (연간 + 분기 1Q, quarterly_map 반환)
+  3. scorer.score_all_stocks(quarterly_dict=quarterly_map) → scored_list (forward PER 반영)
   4. stoploss + admin_filter
   5. signals.generate_signals → top_10 + warnings
   6. **단계 1 매수 분류** (buy_state) → top_10 in-place 주입
@@ -90,7 +90,12 @@ for idx, stock in enumerate(top_10):
 - `consecutive_op_decline_years, turnaround_score` 등 보조
 
 #### 5축 세부 함수 (v3.1)
-- `_calc_value_score`: PER(4) + PBR(3) + 배당(2) + 섹터PER(3) + PEG(3) + EV/EBITDA(3) + PSR(2) = 20점
+- `_calc_value_score(price, fin, quarterly=None)`: PER(4) + PBR(3) + 배당(2) + 섹터PER(3) + PEG(3) + EV/EBITDA(3) + PSR(2) = 20점
+  - **forward PER 반영 (옵션 B, max)**: 분기 데이터가 있으면
+    `_estimate_forward_per`로 forward EPS/PER을 추정하고, PER 점수·섹터PER 점수·PEG는 `max(trailing_score, forward_score)`로 채택.
+    추정 우선순위: ① TTM = annual + (q_curr − q_prev_yr) ② q_curr × 4 폴백.
+    보호 장치: forward_eps ≤ 0, forward_per > 1000, 분기 net_income=0 → trailing 사용.
+    가치 함정 종목은 forward도 비슷하거나 더 높아 영향 미미 (max 룰).
   - **PBR은 섹터 상대** (`_score_pbr`): ratio = pbr/SECTOR_AVG_PBR.
     절대 PBR 기준 자본집약 섹터 자동 만점/무형자산 섹터 자동 0점 차단.
     섹터 평균 0/누락 시 절대 `PBR_THRESHOLDS` 폴백.
@@ -279,9 +284,14 @@ RANK_DROP_THRESHOLD = -4         # 4계단 이상 하락
   - prev_revenue, prev_operating_income, prev_net_income (전년도 동기)
   - consecutive_loss_years / op_decline_years / revenue_decline_years
   - sector (재무 섹터별 매출 합산 분기 적용)
-- `_get_account_value(df, sj_div, account_names, account_ids=None) -> int`:
-  4단계 fallback — 1) account_id 정확 일치 (IFRS) → 2) account_nm 정확 → 3) 공백 정규화 → 4) 부분 일치
+- `_get_account_value(df, sj_div, account_names, account_ids=None, amount_col="thstrm_amount") -> int`:
+  4단계 fallback — 1) account_id 정확 일치 (IFRS) → 2) account_nm 정확 → 3) 공백 정규화 → 4) 부분 일치.
+  `amount_col`로 frmtrm_q_amount(분기 전년동기) 등 컬럼 선택 가능.
 - `_calc_financial_revenue(df, sector, code)`: 금융업 섹터별 매출 합산 (이자수익 등)
+- `extract_quarterly_metrics(code, year, sector=None, report_type='q1') -> dict | None`:
+  분기 보고서에서 forward PER 추정용 핵심 지표만 추출. 한 번의 API 호출로 당기 분기(thstrm)
+  + 전년 동분기(frmtrm_q) 동시 확보. financial_metrics 스키마 호환 (quarter='q1' 등).
+- `get_all_quarterly_metrics(codes, year, sector_map, report_type)`: 배치판. 결측 종목은 결과에서 누락 (scorer가 trailing fallback).
 
 ### 5.3 `collectors/dart_disclosure.py`
 

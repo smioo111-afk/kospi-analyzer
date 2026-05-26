@@ -206,14 +206,14 @@ class AnalysisPipeline:
             # 2. 데이터 수집 (요일별 모드 분기)
             target_codes = self._determine_target_codes()
             logger.info("[2/6] 데이터 수집 시작...")
-            price_list, chart_dict, financial_list = await self._collect_data(
-                target_codes=target_codes,
+            price_list, chart_dict, financial_list, quarterly_map = (
+                await self._collect_data(target_codes=target_codes)
             )
             logger.info(
                 "[2/6] 데이터 수집 완료 ✅ [trace=%s] "
-                "(종목: %d, 차트: %d, 재무: %d)",
+                "(종목: %d, 차트: %d, 재무: %d, 분기: %d)",
                 trace_id, len(price_list), len(chart_dict),
-                len(financial_list),
+                len(financial_list), len(quarterly_map),
             )
 
             if not price_list:
@@ -228,7 +228,8 @@ class AnalysisPipeline:
             # 3. 분석 실행
             logger.info("[3/6] 종합 스코어링 실행...")
             scored_list = self.scorer.score_all_stocks(
-                price_list, financial_list, chart_dict
+                price_list, financial_list, chart_dict,
+                quarterly_dict=quarterly_map,
             )
             logger.info("[3/6] 스코어링 완료 ✅ (%d 종목)", len(scored_list))
 
@@ -379,8 +380,10 @@ class AnalysisPipeline:
                         continue
                     try:
                         fin = fin_map.get(code, self.scorer._empty_fin(code))
+                        q_metrics = quarterly_map.get(code) if quarterly_map else None
                         score = self.scorer.calculate_score(
-                            price_res, fin, chart_res)
+                            price_res, fin, chart_res,
+                            quarterly_data=q_metrics)
                         portfolio_scores_map[code] = score
                         sl = self.stoploss_calc.calculate_stoploss(
                             price_res.get("current_price", 0), chart_res)
@@ -637,6 +640,7 @@ class AnalysisPipeline:
         list[dict[str, Any]],
         dict[str, list[dict[str, Any]]],
         list[dict[str, Any]],
+        dict[str, dict[str, Any]],
     ]:
         """데이터를 수집한다.
 
@@ -646,7 +650,9 @@ class AnalysisPipeline:
                 리스트이면 해당 종목만 개별 조회 (화~금).
 
         Returns:
-            tuple: (시세 리스트, 차트 dict, 재무 리스트)
+            tuple: (시세 리스트, 차트 dict, 재무 리스트, 분기재무 dict)
+                분기재무 dict: {stock_code: quarterly_metrics} — forward PER용.
+                결측 종목은 dict에 없음 (scorer가 trailing PER로 fallback).
         """
         async with self.kis:
             price_list = await self._collect_price_data(target_codes)
@@ -736,7 +742,43 @@ class AnalysisPipeline:
         if sector_updated:
             logger.info("financial_metrics sector 갱신: %d건", sector_updated)
 
-        return price_list, chart_dict, financial_list
+        # === 분기 재무 (forward PER 추정용) ===
+        # 1Q26 분기보고서: thstrm_amount(1Q26) + frmtrm_q_amount(1Q25) 동시 제공.
+        # DB 캐시(quarter='q1', year=현재년) 우선, 미스만 API 호출.
+        # 결측 종목은 quarterly_map에서 빠지며 scorer가 trailing PER로 fallback.
+        quarter_year = datetime.now().year
+        quarterly_map: dict[str, dict[str, Any]] = {}
+        q_db_hit = 0
+        q_api_codes: list[str] = []
+        for code in stock_codes:
+            cached_q = self.db.get_financial_metrics(code, quarter_year, "q1")
+            if cached_q is not None and cached_q.get("net_income", 0) != 0:
+                q_db_hit += 1
+                quarterly_map[code] = cached_q
+            else:
+                q_api_codes.append(code)
+
+        logger.info(
+            "분기 DB 캐시: %d/%d 히트, DART 분기 조회 대상 %d종목",
+            q_db_hit, len(stock_codes), len(q_api_codes),
+        )
+
+        if q_api_codes:
+            q_results = self.dart.get_all_quarterly_metrics(
+                q_api_codes, year=quarter_year,
+                sector_map=price_sector_map, report_type="q1",
+            )
+            # sector 주입 후 DB 저장
+            for q in q_results:
+                code = q.get("stock_code", "")
+                if code in price_sector_map:
+                    q["sector"] = price_sector_map[code]
+                quarterly_map[code] = q
+            if q_results:
+                self.db.save_financial_metrics_batch(q_results)
+                logger.info("분기 DB 캐시 저장: %d종목", len(q_results))
+
+        return price_list, chart_dict, financial_list, quarterly_map
 
     def cleanup(self) -> None:
         """리소스를 정리한다."""

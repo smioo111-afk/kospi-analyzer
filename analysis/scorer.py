@@ -155,9 +155,14 @@ class ScoringEngine:
     def calculate_score(
         self, price_data: dict[str, Any], financial_data: dict[str, Any],
         chart_data: list[dict[str, Any]],
+        quarterly_data: dict[str, Any] = None,
     ) -> dict[str, Any]:
-        """종목의 종합 스코어를 계산한다."""
-        val = self._calc_value_score(price_data, financial_data)
+        """종목의 종합 스코어를 계산한다.
+
+        Args:
+            quarterly_data: 분기 재무 dict (None이면 forward PER 미적용).
+        """
+        val = self._calc_value_score(price_data, financial_data, quarterly_data)
         fin = self._calc_financial_score(financial_data)
         grw = self._calc_growth_score(financial_data)
         mom = self._calc_momentum_score(price_data, chart_data)
@@ -184,6 +189,8 @@ class ScoringEngine:
             "penalties": penalties,
             "penalty_reasons": grw.get("penalty_reasons", []),
             "per": price_data.get("per", 0.0),
+            "forward_per": val.get("forward_per", 0.0),
+            "forward_eps": val.get("forward_eps", 0),
             "pbr": price_data.get("pbr", 0.0),
             "roe": financial_data.get("roe", 0.0),
             "operating_margin": financial_data.get("operating_margin", 0.0),
@@ -383,7 +390,9 @@ class ScoringEngine:
     # ================================================================
     # 가치투자 (20점, v3.1)
     # ================================================================
-    def _calc_value_score(self, price: dict, fin: dict) -> dict:
+    def _calc_value_score(
+        self, price: dict, fin: dict, quarterly: dict = None,
+    ) -> dict:
         per = price.get("per", 0.0)
         pbr = price.get("pbr", 0.0)
         div_yield = fin.get("dividend_yield", 0.0)
@@ -397,11 +406,43 @@ class ScoringEngine:
         total_debt = fin.get("total_liabilities", 0)
         cash = fin.get("cash_equivalents", 0)
 
-        per_s = self._threshold_below(per, self.cfg.PER_THRESHOLDS, self.cfg.PER_DEFAULT_SCORE, True)
+        # forward EPS / PER 추정 (분기 데이터 있으면)
+        forward_eps, forward_per = self._estimate_forward_per(
+            price, fin, quarterly,
+        )
+
+        # PER 점수: trailing vs forward 중 더 높은 점수 채택 (옵션 B).
+        # forward가 trailing보다 의미 있게 낮으면(AI/성장주) 점수 상향;
+        # 가치 함정 종목은 forward도 비슷하거나 더 높아 영향 미미.
+        trailing_per_s = self._threshold_below(
+            per, self.cfg.PER_THRESHOLDS, self.cfg.PER_DEFAULT_SCORE, True,
+        )
+        forward_per_s = trailing_per_s
+        if forward_per is not None and forward_per > 0:
+            forward_per_s = self._threshold_below(
+                forward_per, self.cfg.PER_THRESHOLDS,
+                self.cfg.PER_DEFAULT_SCORE, True,
+            )
+        per_s = max(trailing_per_s, forward_per_s)
+
+        # 업종 상대 PER도 동일한 max 룰 적용
+        trailing_sector_s = self._score_sector_per(per, sector)
+        forward_sector_s = trailing_sector_s
+        if forward_per is not None and forward_per > 0:
+            forward_sector_s = self._score_sector_per(forward_per, sector)
+        sector_s = max(trailing_sector_s, forward_sector_s)
+
+        # PEG도 forward PER로 보강 (forward 있으면 더 낮은 PEG → 더 좋은 점수)
+        peg_trail_s, peg_trail_val = self._score_peg(per, op_growth)
+        peg_fwd_s, peg_fwd_val = peg_trail_s, peg_trail_val
+        if forward_per is not None and forward_per > 0:
+            peg_fwd_s, peg_fwd_val = self._score_peg(forward_per, op_growth)
+        peg_s = max(peg_trail_s, peg_fwd_s)
+        # 표시값은 더 좋은(낮은) PEG를 채택 — 점수 max와 의미 일치
+        peg_val = peg_fwd_val if peg_fwd_s >= peg_trail_s else peg_trail_val
+
         pbr_s = self._score_pbr(pbr, sector)
         div_s = self._threshold_above(div_yield, self.cfg.DIVIDEND_THRESHOLDS, self.cfg.DIVIDEND_DEFAULT_SCORE)
-        sector_s = self._score_sector_per(per, sector)
-        peg_s, peg_val = self._score_peg(per, op_growth)
         ev_ebitda_s, ev_ebitda_val = self._score_ev_ebitda(market_cap, total_debt, cash, ebitda)
         psr_s, psr_val = self._score_psr(market_cap, revenue)
 
@@ -410,8 +451,79 @@ class ScoringEngine:
             "sector_per_score": sector_s, "peg_score": peg_s, "peg_value": peg_val,
             "ev_ebitda_score": ev_ebitda_s, "ev_ebitda_value": ev_ebitda_val,
             "psr_score": psr_s, "psr_value": psr_val,
+            "forward_per": forward_per if forward_per is not None else 0.0,
+            "forward_eps": forward_eps,
+            "trailing_per_score": trailing_per_s,
+            "forward_per_score": forward_per_s,
             "total": per_s + pbr_s + div_s + sector_s + peg_s + ev_ebitda_s + psr_s,
         }
+
+    # ================================================================
+    # forward EPS / PER 추정 (분기 데이터 기반)
+    # ================================================================
+    def _estimate_forward_per(
+        self,
+        price: dict[str, Any],
+        fin: dict[str, Any],
+        quarterly: dict[str, Any] = None,
+    ) -> tuple[int, float]:
+        """forward EPS + PER을 추정한다.
+
+        방식 (우선순위):
+          1) TTM (Trailing Twelve Months): annual + (q_curr - q_prev_yr)
+             — 분기 + 연간 모두 있을 때. 가장 정확.
+          2) 단순 ×4: q_curr × 4 — 분기만 있고 연간 결측 시.
+          3) None: 분기 결측이거나 결과가 비현실적이면 trailing 사용.
+
+        보호 장치:
+          - forward_eps ≤ 0 → None (trailing fallback)
+          - forward_per > 1000 → None (이상치)
+          - 분기 net_income = 0 → None
+          - 발행주식수 미산출 (market_cap=0 또는 price=0) → None
+
+        Returns:
+            (forward_eps int, forward_per float) — 실패 시 (0, None).
+        """
+        if quarterly is None:
+            return 0, None
+
+        current_price = price.get("current_price", 0)
+        market_cap = price.get("market_cap", 0)
+        if current_price <= 0 or market_cap <= 0:
+            return 0, None
+
+        q_net = int(quarterly.get("net_income", 0) or 0)
+        if q_net == 0:
+            return 0, None
+        q_prev_net = int(quarterly.get("prev_net_income", 0) or 0)
+        annual_net = int(fin.get("net_income", 0) or 0)
+
+        # 방식 결정
+        if annual_net != 0 and q_prev_net != 0:
+            # TTM: 연간 + (당기 분기 - 전년 동분기)
+            ttm_net = annual_net + (q_net - q_prev_net)
+        else:
+            # ×4 폴백 (1Q 단독)
+            ttm_net = q_net * 4
+
+        if ttm_net <= 0:
+            # 적자 추정 → forward 산출 불가, trailing 사용
+            return 0, None
+
+        # 발행주식수 = 시총 / 현재가
+        shares = market_cap / current_price
+        if shares <= 0:
+            return 0, None
+
+        forward_eps = int(ttm_net / shares)
+        if forward_eps <= 0:
+            return 0, None
+
+        forward_per = current_price / forward_eps
+        if forward_per <= 0 or forward_per > 1000:
+            return 0, None
+
+        return forward_eps, round(forward_per, 2)
 
     def _score_sector_per(self, per: float, sector: str) -> int:
         if per <= 0:
@@ -862,15 +974,22 @@ class ScoringEngine:
             if val >= t: return s
         return default
 
-    def score_all_stocks(self, price_list, financial_list, chart_dict):
+    def score_all_stocks(
+        self, price_list, financial_list, chart_dict,
+        quarterly_dict: dict[str, dict] = None,
+    ):
         fin_map = {f["stock_code"]: f for f in financial_list}
+        q_map = quarterly_dict or {}
         results = []
         for price in price_list:
             code = price.get("stock_code", "")
             financial = fin_map.get(code, self._empty_fin(code))
             chart = chart_dict.get(code, [])
             try:
-                results.append(self.calculate_score(price, financial, chart))
+                results.append(self.calculate_score(
+                    price, financial, chart,
+                    quarterly_data=q_map.get(code),
+                ))
             except Exception as e:
                 logger.warning("종목 %s 스코어링 실패: %s", code, e)
         results.sort(key=lambda x: x["total_score"], reverse=True)

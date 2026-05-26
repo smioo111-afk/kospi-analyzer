@@ -316,6 +316,213 @@ class DARTClient:
 
         return None
 
+    # ================================================================
+    # 분기 재무 지표 (forward PER 추정용)
+    # ================================================================
+    def extract_quarterly_metrics(
+        self,
+        stock_code: str,
+        year: Optional[int] = None,
+        sector: Optional[str] = None,
+        report_type: str = "q1",
+    ) -> dict[str, Any]:
+        """분기 보고서에서 forward EPS 추정용 핵심 지표를 추출한다.
+
+        1Q 보고서는 'thstrm_amount'(당기 분기) + 'frmtrm_q_amount'(전년 동분기)를
+        동시에 제공하므로 한 번의 호출로 YoY 비교가 가능하다.
+
+        Args:
+            stock_code: 종목코드
+            year: 사업연도. None이면 현재 연도.
+            sector: 업종 라벨 (금융주 매출 합산 분기용).
+            report_type: 'q1'/'half'/'q3' (1Q26 forward 추정은 'q1' 사용).
+
+        Returns:
+            dict (financial_metrics 스키마 호환):
+              - stock_code, year, quarter, sector
+              - revenue, operating_income, net_income (당기 분기 단독)
+              - prev_revenue, prev_operating_income, prev_net_income
+                (전년 동분기 단독, frmtrm_q_amount)
+              - 그 외 컬럼은 0 (분기엔 BS/CF 불필요)
+            데이터 부재 시 None 반환.
+        """
+        if year is None:
+            year = datetime.now().year
+
+        df = self.get_financial_statements(
+            stock_code, year=year, report_type=report_type,
+        )
+        if df is None or df.empty:
+            return None
+
+        # 분기보고서 — sector-aware 매출 + 영업이익/당기순이익만 추출
+        result: dict[str, Any] = {
+            "stock_code": stock_code,
+            "year": year,
+            "quarter": report_type,
+        }
+
+        # 당기 분기(thstrm_amount) — 일반 _calc_financial_revenue 활용
+        fin_rev_curr = self._calc_financial_revenue(df, sector, stock_code)
+        if fin_rev_curr is not None:
+            result["revenue"] = fin_rev_curr
+        else:
+            result["revenue"] = self._get_account_value(
+                df, "IS",
+                ["매출액", "매출", "수익(매출액)", "영업수익"],
+                account_ids=["ifrs-full_Revenue"],
+            )
+        result["operating_income"] = self._get_account_value(
+            df, "IS",
+            ["영업이익", "영업이익(손실)", "영업손익", "영업손실"],
+            account_ids=[
+                "dart_OperatingIncomeLoss",
+                "ifrs-full_ProfitLossFromOperatingActivities",
+            ],
+        )
+        result["net_income"] = self._get_account_value(
+            df, "IS",
+            ["당기순이익", "당기순이익(손실)"],
+            account_ids=["ifrs-full_ProfitLoss"],
+        )
+
+        # 전년 동분기(frmtrm_q_amount) — sector 합산은 동일 df의 다른 컬럼 추출
+        result["prev_revenue"] = self._calc_revenue_frmtrm_q(df, sector, stock_code)
+        result["prev_operating_income"] = self._get_account_value(
+            df, "IS",
+            ["영업이익", "영업이익(손실)", "영업손익", "영업손실"],
+            account_ids=[
+                "dart_OperatingIncomeLoss",
+                "ifrs-full_ProfitLossFromOperatingActivities",
+            ],
+            amount_col="frmtrm_q_amount",
+        )
+        result["prev_net_income"] = self._get_account_value(
+            df, "IS",
+            ["당기순이익", "당기순이익(손실)"],
+            account_ids=["ifrs-full_ProfitLoss"],
+            amount_col="frmtrm_q_amount",
+        )
+
+        # YoY 성장률 (분기 단위)
+        result["revenue_growth_yoy"] = self._calc_growth_rate(
+            result["revenue"], result["prev_revenue"],
+        )
+        result["op_income_growth_yoy"] = self._calc_growth_rate(
+            result["operating_income"], result["prev_operating_income"],
+        )
+        result["net_income_growth_yoy"] = self._calc_growth_rate(
+            result["net_income"], result["prev_net_income"],
+        )
+
+        # rcept 메타 (분기보고서)
+        if "rcept_no" in df.columns and not df.empty:
+            try:
+                rcept_no = str(df["rcept_no"].iloc[0]).strip()
+                if rcept_no and rcept_no.lower() not in ("none", "nan"):
+                    result["rcept_no"] = rcept_no
+                    if len(rcept_no) >= 8 and rcept_no[:8].isdigit():
+                        result["rcept_dt"] = rcept_no[:8]
+            except (IndexError, KeyError):
+                pass
+
+        return result
+
+    def _calc_revenue_frmtrm_q(
+        self,
+        df: pd.DataFrame,
+        sector: Optional[str],
+        stock_code: str,
+    ) -> int:
+        """전년 동분기(frmtrm_q_amount) 매출/영업수익. sector-aware 합산.
+
+        _calc_financial_revenue의 frmtrm_q 버전 — 보험/증권/은행지주 합산 룰을
+        동일하게 적용하되 amount 컬럼만 frmtrm_q_amount로 바꾼다.
+        """
+        def exact_q(name: str) -> int:
+            sub = df[df["sj_div"].isin(["IS", "CIS"])]
+            if "frmtrm_q_amount" not in sub.columns:
+                return 0
+            m = sub[sub["account_nm"] == name]
+            if m.empty:
+                return 0
+            return self._parse_amount(m.iloc[0]["frmtrm_q_amount"])
+
+        if sector == "보험":
+            ifrs4 = exact_q("보험수익") + exact_q("투자영업수익")
+            if ifrs4 > 0:
+                return ifrs4
+            ifrs17 = (
+                exact_q("보험서비스수익") + exact_q("이자수익") + exact_q("수수료수익")
+            )
+            if ifrs17 > 0:
+                return ifrs17
+        elif sector == "증권":
+            op_rev = exact_q("영업수익")
+            if op_rev > 0:
+                return op_rev
+            comp = (
+                exact_q("수수료수익") + exact_q("이자수익") + exact_q("외환거래이익")
+            )
+            if comp > 0:
+                return comp
+        elif sector == "금융" and stock_code in _BANK_HOLDING_CODES:
+            comp = (
+                exact_q("이자수익") + exact_q("수수료수익") + exact_q("보험수익")
+            )
+            if comp > 0:
+                return comp
+
+        return self._get_account_value(
+            df, "IS",
+            ["매출액", "매출", "수익(매출액)", "영업수익"],
+            account_ids=["ifrs-full_Revenue"],
+            amount_col="frmtrm_q_amount",
+        )
+
+    def get_all_quarterly_metrics(
+        self,
+        stock_codes: list[str],
+        year: Optional[int] = None,
+        sector_map: Optional[dict[str, str]] = None,
+        report_type: str = "q1",
+    ) -> list[dict[str, Any]]:
+        """여러 종목의 분기 지표를 배치 조회한다.
+
+        결측 종목은 결과에 포함하지 않는다 (forward PER 추정은 결측 시
+        trailing으로 fallback하므로 빈 row 저장 불필요).
+        """
+        results: list[dict[str, Any]] = []
+        sm = sector_map or {}
+
+        for idx, code in enumerate(stock_codes, 1):
+            if self._api_call_count >= DARTConfig.DAILY_CALL_LIMIT:
+                logger.warning(
+                    "DART API 일일 호출 한도 도달 (%d) — 분기 수집 중단",
+                    self._api_call_count,
+                )
+                break
+            try:
+                metrics = self.extract_quarterly_metrics(
+                    code, year=year, sector=sm.get(code), report_type=report_type,
+                )
+                if metrics is not None:
+                    results.append(metrics)
+            except (DARTAPIError, Exception) as e:
+                logger.debug("종목 %s 분기 지표 수집 실패: %s", code, e)
+
+            if idx % 50 == 0:
+                logger.info(
+                    "분기 지표 수집 진행: %d/%d (API 호출: %d, 결과: %d)",
+                    idx, len(stock_codes), self._api_call_count, len(results),
+                )
+
+        logger.info(
+            "분기 지표 수집 완료: %d/%d (report_type=%s, year=%s)",
+            len(results), len(stock_codes), report_type, year,
+        )
+        return results
+
     def extract_financial_metrics(
         self,
         stock_code: str,
@@ -643,14 +850,17 @@ class DARTClient:
         sj_div: str,
         account_names: list[str],
         account_ids: Optional[list[str]] = None,
+        amount_col: str = "thstrm_amount",
     ) -> int:
-        """재무제표 DataFrame에서 특정 계정과목의 당기 금액을 추출한다.
+        """재무제표 DataFrame에서 특정 계정과목의 금액을 추출한다.
 
         Args:
             df: 재무제표 DataFrame
             sj_div: 재무제표 구분 (BS, IS, CF 등)
             account_names: 계정과목명 후보 리스트
             account_ids: IFRS account_id 후보 리스트 (선택, 최우선 매칭)
+            amount_col: 금액 컬럼명. 'thstrm_amount'(당기/기본), 'frmtrm_q_amount'
+                (분기보고서의 전년동기), 'frmtrm_amount'(전기) 등.
 
         Returns:
             int: 금액 (원)
@@ -661,7 +871,6 @@ class DARTClient:
         if sj_div == "IS":
             candidates.append("CIS")
 
-        amount_col = "thstrm_amount"
         for div in candidates:
             filtered = df[df["sj_div"] == div]
             if filtered.empty:

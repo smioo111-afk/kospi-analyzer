@@ -272,10 +272,23 @@ class MessageFormatter:
         elif prev_map and code not in prev_map:
             change_str = " [🆕 신규진입]"
 
+        # forward PER 표시: trailing 대비 30% 이상 낮으면 "(fwd X)" 추가.
+        # 분기 데이터로 추정한 forward PER이 trailing보다 의미 있게 낮은
+        # 종목(주로 AI/성장주)에 한해 표시 — 가치 함정 종목은 변화 없음.
+        forward_per = stock.get("forward_per", 0) or 0
+        per_str = f"{per}"
+        try:
+            if (forward_per and per and forward_per > 0
+                    and float(per) > 0
+                    and float(forward_per) < float(per) * 0.7):
+                per_str = f"{per} (fwd {forward_per})"
+        except (TypeError, ValueError):
+            pass
+
         lines = [
             f"{emoji} {self._format_name_code(name, code)}{change_str}",
             f"   종합점수: {total}/100 | 신호: {signal}",
-            f"   PER: {per} | PBR: {pbr} | ROE: {roe}%",
+            f"   PER: {per_str} | PBR: {pbr} | ROE: {roe}%",
             f"   현재가: {price:,}원",
         ]
 
@@ -331,9 +344,11 @@ class MessageFormatter:
         """
         code = stock.get("stock_code", "")
         name = stock.get("stock_name", "")
+        analysis_date = stock.get("analysis_date", "") or "N/A"
 
         lines = [
             f"📈 {self._format_name_code(name, code)} 상세 분석",
+            f"📅 최근 분석: {analysis_date}",
             "",
             f"종합점수: {stock.get('total_score', 0)}/100 | "
             f"{stock.get('signal_label', '')}",
@@ -346,8 +361,17 @@ class MessageFormatter:
 
         # ── 가치 (30) ──
         lines.append("── 가치 (30) ──")
+        # 상세 화면에서는 forward PER을 trailing과 항상 같이 표시.
+        per_val = stock.get("per")
+        fwd_per = stock.get("forward_per", 0) or 0
+        per_disp = self._fmt_num(per_val)
+        try:
+            if fwd_per and float(fwd_per) > 0:
+                per_disp = f"{per_disp} (fwd {self._fmt_num(fwd_per)})"
+        except (TypeError, ValueError):
+            pass
         lines.append(
-            f"  PER: {self._fmt_num(stock.get('per'))} | "
+            f"  PER: {per_disp} | "
             f"PBR: {self._fmt_num(stock.get('pbr'))} | "
             f"배당: {self._fmt_pct(stock.get('dividend_yield'))}"
         )
