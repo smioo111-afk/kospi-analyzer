@@ -1,4 +1,8 @@
-# KOSPI 저평가 기업 분석 시스템 — 프로젝트 요약
+# KOSPI 추세 추종 분석 시스템 — 프로젝트 요약
+
+> **시스템 정체성 (2026-05-28 전환)**: "저평가 발굴" → **"추세 추종"**.
+> 매수/매도 결정은 **Trend Score(100점 = 폭 40 + 기간 40 + 거래량 20)** 가 단독으로 한다.
+> 기존 5축 점수(가치/재무/성장/모멘텀/퀄리티)는 계산은 유지되지만 **참고용 표시**로만 사용된다.
 
 채팅 컨텍스트 최적화용 단일 요약 문서. 각 모듈의 시그니처/핵심 로직/임계값을 모은다.
 세부 내용은 원본 파일 참조. 머지 후 본 문서를 갱신해 일관성 유지.
@@ -119,15 +123,31 @@ for idx, stock in enumerate(top_10):
 #### 페널티 (config: `TOTAL_SCORE_PENALTIES`, `PROFIT_PENALTY_RULES`)
 - 매출/영업이익 연속 감소 / 부채비율 200% 초과 / 영업이익 적자 등 시 total에서 차감
 
-### 3.2 `analysis/signals.py`
+### 3.1B `analysis/trend_scorer.py` — Trend Score (시스템 결정 지표, 신설)
+
+Trend Score 100점 = 폭 40 + 기간 40 + 거래량 20. chart_data는 **newest-first** 규약.
+
+- `calc_breadth_score(chart, current_price) -> (score, return_60d_pct)`
+  - 60일 수익률 기반. ≥30% → 40, ≥20% → 30, ≥10% → 20, ≥5% → 10, 그 외 0.
+- `calc_duration_score(chart) -> (score, duration_days)`
+  - 오늘부터 거슬러 MA5>MA20>MA60 정배열 지속 일수. ≥30일 → 40, ≥20 → 30, ≥10 → 20, ≥5 → 10.
+  - **chart_data 길이 > 60 필수**. 60일짜리는 최대 1일밖에 못 잼. main.py에서 fetch를 120일로 설정.
+- `calc_volume_score(chart) -> (score, ratio)`
+  - 5일 평균/20일 평균 거래량. ≥1.5 → 20, ≥1.2 → 15, ≥1.0 → 10, 그 외 0.
+- `calc_trend_score(chart, current_price) -> dict`
+  - {trend_score, breadth_score, return_60d, duration_score, duration_days, volume_score, volume_ratio}
+
+### 3.2 `analysis/signals.py` (v2 — Trend Score 기반)
 
 `class SignalGenerator`. `Signal` constants: STRONG_BUY/BUY/HOLD/SELL/STRONG_SELL → label("⭐⭐ 강력매수" 등).
 
 - `generate_signals(scored_list, financial_list, stoploss_map, chart_dict) -> {top_10, warnings, all_signals, stats}`
-- `_judge(score) -> (signal, reason)`: total/momentum/financial 임계 (config.SignalConfig)
+- `determine_signal(score) -> dict` (**v2, Trend 기반 — 현재 시스템 결정 지표**)
+  - `_judge_v2(trend_score, stoploss_hit)`: 손절 → SELL / Trend≥80 → STRONG_BUY / ≥65 → BUY / ≥50 → HOLD / <50 → SELL
+- `determine_signal_legacy(score)`: 기존 5축 total_score 기반 판정 (deprecated, 호환용 보존)
 - `filter_stocks(scored_list, financial_list, chart_dict)`: 시총 5000억+, 거래대금 50억+, 연속 적자 3년 미만, admin_filter 통과, **현재가 ≥ 60MA × (1 − MA60_FILTER_BUFFER_PCT/100) (v3.1, 떨어지는 칼날 차단)**. chart_dict 미주입/60일 미만 시 60MA 필터 생략.
 - `_calc_ma60(chart_data)`: 60일 종가 평균, 데이터 부족 시 0 반환 (v3.1 신설)
-- `select_top_n(filtered, n=10)`: total_score 기준
+- `select_top_n(filtered, n=10)`: **trend_score 내림차순** (tie-breaker: total_score)
 
 ### 3.3 `analysis/buy_state.py` — 매수 상태 분류
 
@@ -398,11 +418,20 @@ RANK_DROP_THRESHOLD = -4         # 4계단 이상 하락
 - FCF: `FCF_YIELD_THRESHOLDS [(10,5),(7,4),(5,3),(3,2),(1,1)]`, `DEFAULT=0`. `FCF_MARGIN [(15,5),(10,4),(5,3),(0,1)]`. **`fcf <= 0`이면 즉시 0점**
 - `EV_EBITDA_EXCLUDED_SECTORS = {"금융","보험","증권"}`
 
-### `class SignalConfig` (신호 임계, v3.1)
+### `class SignalConfig` (신호 임계)
+
+**Trend Score 기반 (현재 시스템 결정 지표)**:
+- `TREND_STRONG_BUY = 80` (강력매수)
+- `TREND_BUY = 65` (매수)
+- `TREND_HOLD_MIN = 50` (보유 하한, 미만은 SELL)
+
+**5축 기반 (deprecated, 호환용 보존)**:
 - STRONG_BUY ≥ 75 + momentum ≥ 15 + financial ≥ 12 + growth ≥ 10
 - BUY 60~74 + financial ≥ 10
 - HOLD 45~59
 - SELL < 45 + momentum < 6
+
+기타:
 - `MA60_FILTER_BUFFER_PCT=3.0` (60일선 추세 필터 버퍼 — 현재가 < 60MA × 0.97 시 TOP에서 제외)
 
 ### `class FilterConfig`

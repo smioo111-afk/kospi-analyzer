@@ -461,6 +461,16 @@ class SignalConfig:
     SELL_SCORE: int = 45
     SELL_MOMENTUM_MIN: int = 6
 
+    # === Trend Score 임계값 (시스템 정체성 전환: 추세 추종) ===
+    # determine_signal_v2가 trend_score(0~100) 만으로 신호를 판정.
+    # 80+: 강력매수 (폭+기간+거래량 동시 강세)
+    # 65~79: 매수
+    # 50~64: 보유
+    # <50: 매도 (추세 종료)
+    TREND_STRONG_BUY: int = 80
+    TREND_BUY: int = 65
+    TREND_HOLD_MIN: int = 50
+
     MIN_MARKET_CAP: int = 500_000_000_000
     MIN_TRADING_VALUE: int = 5_000_000_000
     EXCLUDE_CONSECUTIVE_LOSS_YEARS: int = 3

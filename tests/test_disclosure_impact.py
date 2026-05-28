@@ -353,12 +353,14 @@ def test_recalculation_resaves_sell_signal_when_total_drops_below_threshold():
     assert snap.total_score == 42
     assert snap.signal == "sell"
 
-    # save_stock_scores 호출 인자에서 signal이 'sell' 로 저장되는지 확인
+    # save_stock_scores 호출 인자에서 signal이 'sell' 로 저장되는지 확인.
+    # 시스템 정체성 전환(Trend Score)으로 reason은 "Trend X/100 — 추세 종료"
+    # 형식. 점수 임계 미달 → SELL 자체는 동일하게 유지된다.
     args, kwargs = db.save_stock_scores.call_args
     signals_arg = kwargs.get("signals") or args[1]
     assert signals_arg[0]["signal"] == "sell"
     assert signals_arg[0]["signal_label"] == "🔴 매도"
-    assert "45점" in signals_arg[0]["reason"]
+    assert "Trend" in signals_arg[0]["reason"]
 
 
 def test_recalculation_skips_db_save_when_flag_false():

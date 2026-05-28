@@ -233,6 +233,19 @@ class AnalysisPipeline:
             )
             logger.info("[3/6] 스코어링 완료 ✅ (%d 종목)", len(scored_list))
 
+            # 3-2. Trend Score 부여 (시스템 정체성: 추세 추종).
+            # 각 종목에 trend_score(0-100)와 폭/기간/거래량 세부 점수를
+            # 주입. 신호 판정과 TOP 10 정렬에 사용. 기존 5축 점수는
+            # 참고용으로 그대로 유지된다.
+            from analysis.trend_scorer import calc_trend_score
+            for s in scored_list:
+                code = s.get("stock_code", "")
+                chart = chart_dict.get(code, [])
+                trend = calc_trend_score(
+                    chart, current_price=s.get("current_price", 0),
+                )
+                s.update(trend)
+
             # 3-1. 월요일 전종목 스캔: 업종 평균 동적 계산 + DB 저장
             #      target_codes is None == 전종목 스캔 모드
             if target_codes is None:
@@ -353,7 +366,7 @@ class AnalysisPipeline:
                             return_exceptions=True,
                         )
                         chart_task = asyncio.gather(
-                            *[self.kis.aget_daily_chart(c, days=60)
+                            *[self.kis.aget_daily_chart(c, days=120)
                               for c in missing_codes],
                             return_exceptions=True,
                         )
@@ -384,6 +397,12 @@ class AnalysisPipeline:
                         score = self.scorer.calculate_score(
                             price_res, fin, chart_res,
                             quarterly_data=q_metrics)
+                        # Trend Score 주입 (시스템 정체성: 추세 추종)
+                        from analysis.trend_scorer import calc_trend_score
+                        score.update(calc_trend_score(
+                            chart_res,
+                            current_price=price_res.get("current_price", 0),
+                        ))
                         portfolio_scores_map[code] = score
                         sl = self.stoploss_calc.calculate_stoploss(
                             price_res.get("current_price", 0), chart_res)
@@ -666,7 +685,10 @@ class AnalysisPipeline:
                 "일봉 차트 + 수급 데이터 동시 수집 (%d 종목)...",
                 len(stock_codes),
             )
-            chart_task = self.kis.aget_all_daily_charts(stock_codes, days=60)
+            # 120일 일봉: Trend Score duration이 30일 이상 정배열을 측정하려면
+            # 60일 + α의 차트가 필요. MA60 자체에는 60개로 충분하지만 정배열
+            # 지속 일수를 다시 산정하려면 그만큼 과거 윈도우가 추가로 필요.
+            chart_task = self.kis.aget_all_daily_charts(stock_codes, days=120)
             investor_task = self.kis.aget_all_investor_trading(
                 stock_codes, days=25)
             chart_dict, investor_dict = await asyncio.gather(

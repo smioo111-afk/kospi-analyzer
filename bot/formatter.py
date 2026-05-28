@@ -80,13 +80,14 @@ class MessageFormatter:
         if stoploss_map is None:
             stoploss_map = {}
 
-        # 전일 데이터 매핑 (종목코드 → {rank, total_score, stock_name})
+        # 전일 데이터 매핑 (종목코드 → {rank, total_score, trend_score, name})
         prev_map: dict[str, dict[str, Any]] = {}
         if prev_top_10:
             for idx, s in enumerate(prev_top_10):
                 prev_map[s.get("stock_code", "")] = {
                     "rank": idx + 1,
                     "total_score": s.get("total_score", 0),
+                    "trend_score": s.get("trend_score", 0),
                     "stock_name": s.get("stock_name", ""),
                 }
 
@@ -186,18 +187,27 @@ class MessageFormatter:
                 lines.append(line)
             lines.append("")
 
-        # TOP 10 탈락 종목 (전일 대비)
+        # TOP 10 탈락 종목 (전일 대비). Trend 우선, 없으면 total 폴백.
         if prev_map:
             today_codes = {s.get("stock_code", "") for s in top_10[:10]}
             dropouts = []
             for code, prev in prev_map.items():
                 if code not in today_codes:
-                    dropouts.append((prev["rank"], code, prev.get("stock_name", ""), prev["total_score"]))
+                    score_show = (
+                        prev.get("trend_score", 0)
+                        or prev.get("total_score", 0)
+                    )
+                    dropouts.append(
+                        (prev["rank"], code, prev.get("stock_name", ""), score_show)
+                    )
             if dropouts:
                 dropouts.sort(key=lambda x: x[0])
                 lines.append("📉 TOP 10 탈락 종목")
                 for prev_rank, code, name, prev_score in dropouts:
-                    lines.append(f"   ↘️ {self._format_name_code(name, code)}: 전일 {prev_rank}위({prev_score}점) → 탈락")
+                    lines.append(
+                        f"   ↘️ {self._format_name_code(name, code)}: "
+                        f"전일 {prev_rank}위({prev_score}점) → 탈락"
+                    )
                 lines.append("")
 
         # 시장 요약
@@ -231,6 +241,13 @@ class MessageFormatter:
         code = stock.get("stock_code", "")
         name = stock.get("stock_name", "")
         total = stock.get("total_score", 0)
+        trend_score = stock.get("trend_score", 0)
+        breadth_score = stock.get("breadth_score", 0)
+        return_60d = stock.get("return_60d", 0) or 0
+        duration_score = stock.get("duration_score", 0)
+        duration_days = stock.get("duration_days", 0)
+        volume_score = stock.get("volume_score", 0)
+        volume_ratio = stock.get("volume_ratio", 0) or 0
         signal = stock.get("signal_label", "")
         per = stock.get("per", 0)
         pbr = stock.get("pbr", 0)
@@ -243,16 +260,16 @@ class MessageFormatter:
         sl_price = sl.get("effective_stoploss", 0)
         sl_pct = sl.get("effective_stoploss_pct", 0)
 
-        # 순위/점수 변동
+        # 순위/점수 변동 (Trend Score 기준으로 비교, 이전 데이터에
+        # trend_score 없으면 total_score 폴백)
         change_str = ""
         if prev_map and code in prev_map:
             prev = prev_map[code]
             prev_rank = prev["rank"]
-            prev_score = prev["total_score"]
-            score_diff = total - prev_score
+            prev_trend = prev.get("trend_score", prev.get("total_score", 0))
+            score_diff = trend_score - prev_trend
 
-            # 순위 변동
-            rank_diff = prev_rank - current_rank  # 양수=상승
+            rank_diff = prev_rank - current_rank
             if rank_diff > 0:
                 rank_str = f"▲{rank_diff}"
             elif rank_diff < 0:
@@ -260,7 +277,6 @@ class MessageFormatter:
             else:
                 rank_str = "─"
 
-            # 점수 변동
             if score_diff > 0:
                 score_str = f"+{score_diff}"
             elif score_diff < 0:
@@ -272,9 +288,7 @@ class MessageFormatter:
         elif prev_map and code not in prev_map:
             change_str = " [🆕 신규진입]"
 
-        # forward PER 표시: trailing 대비 30% 이상 낮으면 "(fwd X)" 추가.
-        # 분기 데이터로 추정한 forward PER이 trailing보다 의미 있게 낮은
-        # 종목(주로 AI/성장주)에 한해 표시 — 가치 함정 종목은 변화 없음.
+        # forward PER 표시: trailing 대비 30% 이상 낮으면 "(fwd X)" 추가
         forward_per = stock.get("forward_per", 0) or 0
         per_str = f"{per}"
         try:
@@ -285,10 +299,13 @@ class MessageFormatter:
         except (TypeError, ValueError):
             pass
 
+        # === Trend Score 헤더 + 세부 점수 ===
         lines = [
             f"{emoji} {self._format_name_code(name, code)}{change_str}",
-            f"   종합점수: {total}/100 | 신호: {signal}",
-            f"   PER: {per_str} | PBR: {pbr} | ROE: {roe}%",
+            f"   Trend Score: {trend_score}/100 | 신호: {signal}",
+            f"   ├ 폭: 60일 {return_60d:+.1f}% ({breadth_score}점)",
+            f"   ├ 기간: 정배열 {duration_days}일 ({duration_score}점)",
+            f"   └ 거래량: 5d/20d {volume_ratio:.2f}배 ({volume_score}점)",
             f"   현재가: {price:,}원",
         ]
 
@@ -322,6 +339,22 @@ class MessageFormatter:
         if reason:
             lines.append(f"   사유: {reason}")
 
+        # === 참고: 기존 5축 점수 (시스템 정체성 전환 이전 시스템) ===
+        # 매수 결정엔 영향 X. 정보로만 표시.
+        value_s = stock.get("value_score", 0)
+        fin_s = stock.get("financial_score", 0)
+        growth_s = stock.get("growth_score", 0)
+        mom_s = stock.get("momentum_score", 0)
+        qlt_s = stock.get("quality_score", 0)
+        lines.append(
+            f"   [참고] 5축: {total}/100 "
+            f"(가치 {value_s} | 재무 {fin_s} | 성장 {growth_s} | "
+            f"모멘텀 {mom_s} | 퀄리티 {qlt_s})"
+        )
+        lines.append(
+            f"           PER {per_str} | PBR {pbr} | ROE {roe}%"
+        )
+
         return "\n".join(lines)
 
     # ================================================================
@@ -346,18 +379,31 @@ class MessageFormatter:
         name = stock.get("stock_name", "")
         analysis_date = stock.get("analysis_date", "") or "N/A"
 
+        ts = stock.get("trend_score", 0)
+        breadth = stock.get("breadth_score", 0)
+        ret60 = stock.get("return_60d", 0) or 0
+        dur_s = stock.get("duration_score", 0)
+        dur_d = stock.get("duration_days", 0)
+        vol_s = stock.get("volume_score", 0)
+        vol_r = stock.get("volume_ratio", 0) or 0
+
         lines = [
             f"📈 {self._format_name_code(name, code)} 상세 분석",
             f"📅 최근 분석: {analysis_date}",
             "",
-            f"종합점수: {stock.get('total_score', 0)}/100 | "
-            f"{stock.get('signal_label', '')}",
+            f"Trend Score: {ts}/100 | {stock.get('signal_label', '')}",
+            f"  ├ 폭: 60일 {ret60:+.1f}% ({breadth}점)",
+            f"  ├ 기간: 정배열 {dur_d}일 ({dur_s}점)",
+            f"  └ 거래량: 5d/20d {vol_r:.2f}배 ({vol_s}점)",
         ]
 
         reason = stock.get("reason", "")
         if reason:
             lines.append(f"사유: {reason}")
         lines.append("")
+        lines.append(
+            f"[참고] 기존 5축: {stock.get('total_score', 0)}/100"
+        )
 
         # ── 가치 (30) ──
         lines.append("── 가치 (30) ──")
@@ -596,56 +642,80 @@ class MessageFormatter:
         self,
         top_10: list[dict[str, Any]],
     ) -> str:
-        """일일 리포트 하단 매수 추천/회피 섹션.
+        """일일 리포트 하단 매수 추천/관망/회피 섹션 (Trend 기반).
 
-        BUY: buy_score 내림차순 정렬, 사유 간략 표기.
-        AVOID: 사유별로 묶어 표기.
+        BUY: trend_score ≥ 80, trend_score 내림차순.
+        WATCH: trend_score 65~79 (매수이지만 강도 약함).
+        AVOID: buy_state == avoid (손절 근접 등 위험 시그널).
         """
-        buys = [s for s in top_10 if s.get("buy_state") == "buy"]
-        watches = [s for s in top_10 if s.get("buy_state") == "watch"]
+        # Trend 기준 분류 (signal 자체가 trend_score로 정해진다)
+        strong_buys = [
+            s for s in top_10 if s.get("trend_score", 0) >= 80
+        ]
+        watches_trend = [
+            s for s in top_10
+            if 65 <= s.get("trend_score", 0) < 80
+        ]
         avoids = [s for s in top_10 if s.get("buy_state") == "avoid"]
 
         lines: list[str] = []
-        lines.append("🎯 매수 가능 종목 (buy_score 순)")
-        if not buys:
-            lines.append("   오늘 매수 가능 종목 없음")
+        lines.append("🎯 매수 가능 (Trend Score 80+)")
+        if not strong_buys:
+            lines.append("   Trend 80+ 종목 없음")
         else:
-            buys_sorted = sorted(
-                buys, key=lambda s: s.get("buy_score", 0), reverse=True,
+            strong_buys.sort(
+                key=lambda s: s.get("trend_score", 0), reverse=True,
             )
-            for idx, s in enumerate(buys_sorted, start=1):
+            for idx, s in enumerate(strong_buys, start=1):
                 code = s.get("stock_code", "")
                 name = s.get("stock_name", "")
-                buy_score = s.get("buy_score", 0)
-                reason = self._buy_reason_summary(s)
-                line = (
-                    f"{idx}. {self._format_name_code(name, code)} "
-                    f"- score {buy_score:.2f}"
-                )
-                lines.append(line)
-                if reason:
-                    lines.append(f"   사유: {reason}")
-
-        if watches:
-            lines.append("")
-            lines.append("🟡 관망 (적극 매수 보류)")
-            for s in watches:
-                code = s.get("stock_code", "")
-                name = s.get("stock_name", "")
-                reason = s.get("buy_state_reason") or "조건 미달"
+                ts = s.get("trend_score", 0)
+                ret = s.get("return_60d", 0) or 0
+                dur = s.get("duration_days", 0)
                 lines.append(
-                    f"- {self._format_name_code(name, code)}: {reason}"
+                    f"{idx}. {self._format_name_code(name, code)} "
+                    f"- Trend {ts}"
+                )
+                lines.append(
+                    f"   사유: 60일 {ret:+.1f}%, 정배열 {dur}일"
+                )
+
+        if watches_trend:
+            lines.append("")
+            lines.append("🟡 관망 (Trend 65~79)")
+            for s in watches_trend:
+                code = s.get("stock_code", "")
+                name = s.get("stock_name", "")
+                ts = s.get("trend_score", 0)
+                lines.append(
+                    f"- {self._format_name_code(name, code)}: Trend {ts}"
                 )
 
         if avoids:
             lines.append("")
-            lines.append("🔴 매수 회피 (이유)")
+            lines.append("🔴 매수 회피 (위험 시그널)")
             for s in avoids:
                 code = s.get("stock_code", "")
                 name = s.get("stock_name", "")
                 reason = s.get("buy_state_reason") or "조건 미달"
                 lines.append(
                     f"- {self._format_name_code(name, code)}: {reason}"
+                )
+
+        # === 참고: 기존 5축 BUY (시스템 전환 전) ===
+        legacy_buys = [
+            s for s in top_10
+            if s.get("buy_state") in ("buy",)
+        ]
+        if legacy_buys:
+            lines.append("")
+            lines.append("📚 참고: 5축 매수 BUY (기존 시스템)")
+            for s in legacy_buys[:10]:
+                code = s.get("stock_code", "")
+                name = s.get("stock_name", "")
+                total = s.get("total_score", 0)
+                lines.append(
+                    f"- {self._format_name_code(name, code)} - 기존 {total}"
                 )
 
         return "\n".join(lines)

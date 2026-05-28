@@ -73,29 +73,72 @@ class SignalGenerator:
         score_data: dict[str, Any],
         stoploss_hit: bool = False,
     ) -> dict[str, Any]:
-        """개별 종목의 투자 신호를 판정한다.
+        """개별 종목의 투자 신호를 판정한다 (Trend Score 기반, v2).
 
-        설계서 5.1 판정 기준에 따라 신호를 생성한다.
+        시스템 정체성이 "저평가 발굴 → 추세 추종"으로 전환되었으므로
+        실제 매수/매도 신호는 trend_score만으로 결정된다.
+
+        - 손절 도달 → SELL (우선 판정)
+        - trend_score ≥ 80 → STRONG_BUY
+        - trend_score ≥ 65 → BUY
+        - trend_score ≥ 50 → HOLD
+        - trend_score < 50 → SELL (추세 종료)
+
+        기존 5축 점수(total/value/financial/...)는 score_data에 그대로
+        보존되며 참고용으로 표시된다.
 
         Args:
-            score_data: 스코어링 결과 (scorer.py 출력)
+            score_data: 스코어링 결과 (scorer + trend_scorer 출력 병합)
             stoploss_hit: 손절라인 도달 여부
 
         Returns:
-            dict: 신호 판정 결과
-                {
-                    "signal": str,          # 신호 코드
-                    "signal_label": str,     # 한글 라벨
-                    "reason": str,           # 판정 사유
-                    **score_data,            # 원본 스코어 데이터 포함
-                }
+            dict: {signal, signal_label, reason, **score_data}
         """
+        trend = int(score_data.get("trend_score", 0) or 0)
+        signal, reason = self._judge_v2(trend, stoploss_hit)
+
+        result = {**score_data}
+        result["signal"] = signal
+        result["signal_label"] = Signal.label(signal)
+        result["reason"] = reason
+        return result
+
+    def _judge_v2(
+        self,
+        trend_score: int,
+        stoploss_hit: bool,
+    ) -> tuple[str, str]:
+        """Trend Score 기반 신호 판정.
+
+        Returns: (신호 코드, 판정 사유)
+        """
+        cfg = self.cfg
+        if stoploss_hit:
+            return Signal.SELL, "손절라인 도달"
+        if trend_score >= cfg.TREND_STRONG_BUY:
+            return Signal.STRONG_BUY, f"Trend {trend_score}/100"
+        if trend_score >= cfg.TREND_BUY:
+            return Signal.BUY, f"Trend {trend_score}/100"
+        if trend_score >= cfg.TREND_HOLD_MIN:
+            return Signal.HOLD, f"Trend {trend_score}/100 (보유 구간)"
+        return Signal.SELL, f"Trend {trend_score}/100 — 추세 종료"
+
+    # [DEPRECATED] 5축 total_score 기반 판정. 시스템 전환으로 미사용이지만
+    # 호환성 위해 보존. 신규 호출자는 determine_signal(v2)을 사용할 것.
+    def determine_signal_legacy(
+        self,
+        score_data: dict[str, Any],
+        stoploss_hit: bool = False,
+    ) -> dict[str, Any]:
+        """[DEPRECATED] 기존 5축 total_score 기반 판정."""
         total = score_data.get("total_score", 0)
         momentum = score_data.get("momentum_score", 0)
         financial = score_data.get("financial_score", 0)
         growth = score_data.get("growth_score", 0)
 
-        signal, reason = self._judge(total, momentum, financial, stoploss_hit, growth=growth)
+        signal, reason = self._judge(
+            total, momentum, financial, stoploss_hit, growth=growth,
+        )
 
         result = {**score_data}
         result["signal"] = signal
@@ -252,30 +295,39 @@ class SignalGenerator:
         signal_list: list[dict[str, Any]],
         n: Optional[int] = None,
     ) -> list[dict[str, Any]]:
-        """저평가 기업 TOP N을 선별한다.
+        """추세 강한 종목 TOP N을 선별한다 (Trend Score 기준).
+
+        시스템 정체성 전환: trend_score 내림차순 정렬. 매도 신호는 제외.
+        tie-breaker는 기존 total_score (참고용 5축 점수).
 
         Args:
             signal_list: 신호 판정 완료된 종목 리스트
             n: 선별 개수 (기본: settings의 TOP_N)
 
         Returns:
-            list[dict]: TOP N 종목 (종합점수 내림차순)
+            list[dict]: TOP N 종목 (trend_score 내림차순)
         """
         if n is None:
             n = self.cfg.TOP_N
 
-        # 매도 신호 제외, 총점 내림차순 정렬
         candidates = [
             s for s in signal_list
             if s.get("signal") != Signal.SELL
         ]
 
-        candidates.sort(key=lambda x: x.get("total_score", 0), reverse=True)
+        candidates.sort(
+            key=lambda x: (
+                x.get("trend_score", 0),
+                x.get("total_score", 0),
+            ),
+            reverse=True,
+        )
 
         top_n = candidates[:n]
 
         logger.info(
-            "TOP %d 선별 완료 (후보 %d개 중)", len(top_n), len(candidates)
+            "TOP %d 선별 완료 (trend_score 기준, 후보 %d개 중)",
+            len(top_n), len(candidates),
         )
 
         return top_n

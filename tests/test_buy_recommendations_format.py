@@ -27,6 +27,10 @@ def _stock(**kw) -> dict:
         "fair_value_low": 80000, "fair_value_high": 100000,
         "fair_value_gap": -10.0,
         "momentum_score": 12, "week52_position": 45,
+        # Trend Score 시스템 기본값 (필요 시 테스트가 override)
+        "trend_score": 0, "breadth_score": 0, "return_60d": 0.0,
+        "duration_score": 0, "duration_days": 0,
+        "volume_score": 0, "volume_ratio": 1.0,
     }
     base.update(kw)
     return base
@@ -60,31 +64,30 @@ def test_format_top_no_buy_state_field_skipped(fmt):
 # -------------------------------------------------------------------
 # format_buy_recommendations
 # -------------------------------------------------------------------
-def test_format_buy_recommendations_lists_only_buy(fmt):
+def test_format_buy_recommendations_lists_only_trend_80_plus(fmt):
+    """Trend Score 80+만 BUY 섹션에 포함, AVOID는 buy_state 그대로."""
     top = [
-        _stock(stock_code="A", buy_state="buy", buy_score=50.0),
-        _stock(stock_code="B", buy_state="avoid",
-               buy_state_reason="고평가", buy_score=20.0),
-        _stock(stock_code="C", buy_state="buy", buy_score=40.0),
+        _stock(stock_code="A", trend_score=85, buy_state="buy"),
+        _stock(stock_code="B", trend_score=20, buy_state="avoid",
+               buy_state_reason="고평가"),
+        _stock(stock_code="C", trend_score=82, buy_state="buy"),
     ]
     out = fmt.format_buy_recommendations(top)
-    assert "🎯 매수 가능 종목" in out
-    # BUY만 매수 가능 섹션에 들어감
-    assert "1. " in out  # 첫 번째
-    assert "2. " in out  # 두 번째
-    # AVOID 섹션 별도
+    assert "🎯 매수 가능 (Trend Score 80+)" in out
+    assert "1. " in out
+    assert "2. " in out
     assert "🔴 매수 회피" in out
     assert "고평가" in out
 
 
-def test_format_buy_recommendations_sorts_by_score(fmt):
+def test_format_buy_recommendations_sorts_by_trend(fmt):
+    """Trend 80+ 후보들을 trend_score 내림차순 정렬."""
     top = [
-        _stock(stock_code="A", stock_name="에이", buy_state="buy", buy_score=30.0),
-        _stock(stock_code="B", stock_name="비", buy_state="buy", buy_score=70.0),
-        _stock(stock_code="C", stock_name="씨", buy_state="buy", buy_score=50.0),
+        _stock(stock_code="A", stock_name="에이", trend_score=80),
+        _stock(stock_code="B", stock_name="비", trend_score=95),
+        _stock(stock_code="C", stock_name="씨", trend_score=88),
     ]
     out = fmt.format_buy_recommendations(top)
-    # 정렬: B(70) > C(50) > A(30)
     pos_b = out.find("비")
     pos_c = out.find("씨")
     pos_a = out.find("에이")
@@ -92,14 +95,15 @@ def test_format_buy_recommendations_sorts_by_score(fmt):
 
 
 def test_format_buy_recommendations_empty_state(fmt):
-    """BUY 0개면 안내 메시지."""
+    """Trend 80+ 0개면 안내 메시지."""
     top = [
-        _stock(stock_code="A", buy_state="avoid", buy_state_reason="매도 신호"),
-        _stock(stock_code="B", buy_state="avoid", buy_state_reason="고평가"),
+        _stock(stock_code="A", trend_score=40,
+               buy_state="avoid", buy_state_reason="매도 신호"),
+        _stock(stock_code="B", trend_score=10,
+               buy_state="avoid", buy_state_reason="고평가"),
     ]
     out = fmt.format_buy_recommendations(top)
-    assert "오늘 매수 가능 종목 없음" in out
-    # AVOID 섹션은 정상 출력
+    assert "Trend 80+ 종목 없음" in out
     assert "🔴 매수 회피" in out
 
 
@@ -119,12 +123,12 @@ def test_format_avoid_section_with_reasons(fmt):
 
 
 def test_daily_report_includes_buy_recommendations(fmt):
-    """format_daily_report 통합 — top_10에 buy_state 있으면 섹션 포함."""
+    """format_daily_report 통합 — buy_state 있으면 추천 섹션 포함."""
     top_10 = [
-        _stock(stock_code="A", stock_name="에이", buy_state="buy",
-               buy_state_label="🟢 BUY", buy_score=60.0),
-        _stock(stock_code="B", stock_name="비", buy_state="avoid",
-               buy_state_label="🔴 AVOID", buy_score=20.0,
+        _stock(stock_code="A", stock_name="에이", trend_score=85,
+               buy_state="buy", buy_state_label="🟢 BUY"),
+        _stock(stock_code="B", stock_name="비", trend_score=10,
+               buy_state="avoid", buy_state_label="🔴 AVOID",
                buy_state_reason="고평가"),
     ]
     msgs = fmt.format_daily_report(
@@ -132,7 +136,7 @@ def test_daily_report_includes_buy_recommendations(fmt):
         stats={"total_analyzed": 245, "after_filter": 200},
     )
     full = "\n".join(msgs)
-    assert "🎯 매수 가능 종목" in full
+    assert "🎯 매수 가능 (Trend Score 80+)" in full
     assert "🔴 매수 회피" in full
     assert "고평가" in full
 
@@ -145,4 +149,4 @@ def test_daily_report_skips_buy_section_when_no_buy_state(fmt):
         stats={"total_analyzed": 245, "after_filter": 200},
     )
     full = "\n".join(msgs)
-    assert "🎯 매수 가능 종목" not in full
+    assert "🎯 매수 가능" not in full

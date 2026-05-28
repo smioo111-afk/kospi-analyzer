@@ -351,6 +351,37 @@ class Database:
             "ADD COLUMN forward_per REAL DEFAULT 0",
             "ALTER TABLE daily_report_log "
             "ADD COLUMN forward_eps INTEGER DEFAULT 0",
+            # Trend Score (시스템 정체성 전환: 추세 추종).
+            # 100점 = 폭(40) + 기간(40) + 거래량(20). signals 판정과 TOP 10
+            # 정렬이 이 컬럼을 사용. 기존 total_score는 참고용으로 유지.
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN trend_score INTEGER DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN breadth_score INTEGER DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN return_60d REAL DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN duration_score INTEGER DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN duration_days INTEGER DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN volume_score INTEGER DEFAULT 0",
+            "ALTER TABLE stock_scores "
+            "ADD COLUMN volume_ratio REAL DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN trend_score INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN breadth_score INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN return_60d REAL DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN duration_score INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN duration_days INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN volume_score INTEGER DEFAULT 0",
+            "ALTER TABLE daily_report_log "
+            "ADD COLUMN volume_ratio REAL DEFAULT 0",
         ):
             try:
                 conn.execute(ddl)
@@ -491,8 +522,11 @@ class Database:
                         current_price, market_cap, per, pbr,
                         roe, operating_margin, debt_ratio, dividend_yield,
                         stoploss_price, stoploss_pct, atr,
-                        forward_per, forward_eps)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        forward_per, forward_eps,
+                        trend_score, breadth_score, return_60d,
+                        duration_score, duration_days,
+                        volume_score, volume_ratio)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         analysis_date,
                         code,
@@ -519,6 +553,13 @@ class Database:
                         sl.get("atr", 0),
                         sig.get("forward_per", 0),
                         sig.get("forward_eps", 0),
+                        sig.get("trend_score", 0),
+                        sig.get("breadth_score", 0),
+                        sig.get("return_60d", 0),
+                        sig.get("duration_score", 0),
+                        sig.get("duration_days", 0),
+                        sig.get("volume_score", 0),
+                        sig.get("volume_ratio", 0),
                     ),
                 )
                 count += 1
@@ -1250,8 +1291,11 @@ class Database:
                         momentum_score, quality_score,
                         per, pbr, roe, revenue_growth, op_income_growth,
                         foreign_net_buy_days, stoploss_price,
-                        forward_per, forward_eps)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        forward_per, forward_eps,
+                        trend_score, breadth_score, return_60d,
+                        duration_score, duration_days,
+                        volume_score, volume_ratio)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         report_date,
                         stock.get("stock_code", ""),
@@ -1278,6 +1322,13 @@ class Database:
                         stock.get("stoploss_price", 0),
                         stock.get("forward_per", 0),
                         stock.get("forward_eps", 0),
+                        stock.get("trend_score", 0),
+                        stock.get("breadth_score", 0),
+                        stock.get("return_60d", 0),
+                        stock.get("duration_score", 0),
+                        stock.get("duration_days", 0),
+                        stock.get("volume_score", 0),
+                        stock.get("volume_ratio", 0),
                     ),
                 )
                 count += 1
