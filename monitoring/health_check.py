@@ -20,7 +20,7 @@
 
   Tier 2 (로직 정합성, 3건)
     T2-1  total_score == 5 카테고리 합 + 페널티 (불일치 5% 미만)
-    T2-2  신호 vs 점수 임계값 일치
+    T2-2  신호 vs trend_score 임계값 일치 (추세 추종 전환 반영)
     T2-3  cascade circuit-breaker 발동 (오늘 로그)
 
 T1-4b / T2-1 의미 보정 (2026-04-29):
@@ -779,16 +779,44 @@ def _check_score_sum_consistency(
     )
 
 
-def _check_signal_threshold(conn: sqlite3.Connection, date: str) -> HealthCheck:
-    """T2-2: 신호 vs 점수 임계값 일치 (확정 위반만 검출).
+def _expected_trend_signal(trend: int) -> str:
+    """trend_score → 기대 신호 (stoploss 무관). signals._judge_v2 미러.
 
-    `analysis/signals.py::_judge` 의 우선순위 체인을 그대로 따르되,
-    stoploss 미상이므로 stoploss 무관 조건만 위반으로 판정한다.
+    - trend ≥ TREND_STRONG_BUY → strong_buy
+    - trend ≥ TREND_BUY        → buy
+    - trend ≥ TREND_HOLD_MIN   → hold
+    - 그 외                     → sell (추세 종료)
     """
     cfg = SignalConfig
+    if trend >= cfg.TREND_STRONG_BUY:
+        return "strong_buy"
+    if trend >= cfg.TREND_BUY:
+        return "buy"
+    if trend >= cfg.TREND_HOLD_MIN:
+        return "hold"
+    return "sell"
+
+
+def _check_signal_threshold(conn: sqlite3.Connection, date: str) -> HealthCheck:
+    """T2-2: 신호 vs trend_score 임계값 일치 (확정 위반만 검출).
+
+    2026-05-28 시스템 정체성 전환(추세 추종)으로 매수/매도 신호는
+    `analysis/signals.py::_judge_v2` 가 trend_score 단독으로 판정한다.
+    (TREND_STRONG_BUY=80 / TREND_BUY=65 / TREND_HOLD_MIN=50). 따라서
+    여기서도 기존 5축 total_score가 아니라 trend_score 기준으로 검증한다.
+
+    stoploss 도달 여부는 DB에서 알 수 없는데, stoploss는 어떤 신호든
+    SELL로 덮어쓴다. 그러므로:
+      - actual == sell  → 항상 정상 (stoploss 또는 trend<50, 위반 아님)
+      - actual != sell  → stoploss 미발동이므로 trend 기대값과 정확히
+                          일치해야 하며, 불일치 시에만 확정 위반.
+    이렇게 stoploss 미상으로 인한 false positive를 원천 차단한다.
+
+    5축 점수(total/momentum/financial/growth)는 더 이상 신호 판정에
+    쓰이지 않으므로 검증에서 제외한다 (참고용 보조 정보로만 보존).
+    """
     rows = conn.execute(
-        """SELECT stock_code, signal, total_score, momentum_score,
-                  financial_score, growth_score
+        """SELECT stock_code, signal, trend_score, total_score
              FROM stock_scores WHERE analysis_date=?""",
         (date,),
     ).fetchall()
@@ -802,44 +830,18 @@ def _check_signal_threshold(conn: sqlite3.Connection, date: str) -> HealthCheck:
 
     violations: list[str] = []
     for r in rows:
-        total = int(r["total_score"] or 0)
-        mom = int(r["momentum_score"] or 0)
-        fin = int(r["financial_score"] or 0)
-        growth = int(r["growth_score"] or 0)
+        trend = int(r["trend_score"] or 0)
         sig = (r["signal"] or "").lower()
 
-        # SELL 강제 조건: total < SELL_SCORE → SELL 이어야 함.
-        # stoploss 도달 시도 SELL이지만, total < SELL_SCORE 이면 어쨌든 SELL.
-        if total < cfg.SELL_SCORE and sig != "sell":
-            violations.append(
-                f"{r['stock_code']} total={total}<{cfg.SELL_SCORE} → "
-                f"SELL여야 하나 {sig}"
-            )
+        # SELL은 항상 허용(stoploss로 어떤 신호든 SELL 가능). 그 외 신호는
+        # stoploss 미발동을 의미하므로 trend 기대값과 일치해야 한다.
+        if sig == "sell":
             continue
-
-        # STRONG_BUY 강제 조건:
-        # total>=75 + mom>=10 + fin>=12 + growth>=10 + (stoploss 무관)
-        # → strong_buy 이어야 함.
-        # stoploss 도달 시 SELL로 덮어씌워질 수 있어 sell도 허용.
-        if (
-            total >= cfg.STRONG_BUY_SCORE
-            and mom >= cfg.STRONG_BUY_MOMENTUM
-            and fin >= cfg.STRONG_BUY_FINANCIAL
-            and growth >= getattr(cfg, "STRONG_BUY_GROWTH", 0)
-        ):
-            if sig not in ("strong_buy", "sell"):
-                violations.append(
-                    f"{r['stock_code']} total={total}/m={mom}/f={fin}/"
-                    f"g={growth} → STRONG_BUY여야 하나 {sig}"
-                )
-                continue
-
-        # HOLD 구간 (45~59): SELL이 아닌 한 HOLD여야 함 (mom<4 시 SELL 허용).
-        if cfg.HOLD_SCORE_MIN <= total <= cfg.HOLD_SCORE_MAX:
-            if mom >= cfg.SELL_MOMENTUM_MIN and sig not in ("hold", "sell"):
-                violations.append(
-                    f"{r['stock_code']} total={total} → HOLD여야 하나 {sig}"
-                )
+        expected = _expected_trend_signal(trend)
+        if sig != expected:
+            violations.append(
+                f"{r['stock_code']} trend={trend} → {expected}여야 하나 {sig}"
+            )
 
     threshold = "0건"
     if violations:

@@ -58,6 +58,7 @@ def _build_db(tmp_path: Path) -> Path:
             growth_score INTEGER DEFAULT 0,
             momentum_score INTEGER DEFAULT 0,
             quality_score INTEGER DEFAULT 0,
+            trend_score INTEGER DEFAULT 0,
             signal TEXT DEFAULT ''
         );
         CREATE TABLE financial_metrics (
@@ -107,22 +108,24 @@ def _seed_healthy(path: Path, date: str = "2026-04-28") -> None:
         (date, 6500.0, 100_000_000),
     )
     # 50종목, 합산 무결, 분포 다양
+    # 신호는 trend_score(추세 추종 전환, 2026-05-28)로 판정되므로
+    # trend_score를 신호와 정합하게 시드한다 (T2-2 trend 기준 검증).
     rows = []
     for i in range(50):
         if i < 5:
-            total, sig = 80, "strong_buy"
+            total, sig, trend = 80, "strong_buy", 85
             mom, fin, growth = 12, 15, 10
             value, quality = 28, 15
         elif i < 15:
-            total, sig = 65, "buy"
+            total, sig, trend = 65, "buy", 70
             mom, fin, growth = 8, 12, 8
             value, quality = 25, 12
         elif i < 35:
-            total, sig = 50, "hold"
+            total, sig, trend = 50, "hold", 55
             mom, fin, growth = 6, 10, 5
             value, quality = 20, 9
         else:
-            total, sig = 30, "sell"
+            total, sig, trend = 30, "sell", 30
             mom, fin, growth = 2, 6, 2
             value, quality = 15, 5
         # 합 == total로 만든다
@@ -130,12 +133,13 @@ def _seed_healthy(path: Path, date: str = "2026-04-28") -> None:
         # 강제로 total = actual_sum
         rows.append((
             date, f"{i:06d}", "TST",
-            actual_sum, value, fin, growth, mom, quality, sig,
+            actual_sum, value, fin, growth, mom, quality, trend, sig,
         ))
     conn.executemany(
         "INSERT INTO stock_scores (analysis_date, stock_code, stock_name, "
         "total_score, value_score, financial_score, growth_score, "
-        "momentum_score, quality_score, signal) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "momentum_score, quality_score, trend_score, signal) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         rows,
     )
     # 재무: 결손율 낮게. T2-1 페널티 조건은 모두 0(미발동)으로 두어
@@ -336,7 +340,7 @@ def test_growth_loss_rate_warning(tmp_path):
         """UPDATE stock_scores
               SET total_score=50, value_score=20, financial_score=10,
                   growth_score=0, momentum_score=10, quality_score=10,
-                  signal='hold'
+                  trend_score=55, signal='hold'
             WHERE analysis_date='2026-04-28'""",
     )
     conn.commit()
@@ -390,13 +394,13 @@ def test_signal_threshold_consistency_passes(tmp_path):
     assert t22.status == "pass"
 
 
-def test_signal_threshold_low_score_must_be_sell(tmp_path):
+def test_signal_threshold_low_trend_must_be_sell(tmp_path):
     db = _build_db(tmp_path)
     _seed_healthy(db)
-    # total=20 (< 45)인데 signal='hold' → 위반
+    # trend=20 (< TREND_HOLD_MIN 50)인데 signal='hold' → 위반 (sell이어야 함)
     conn = sqlite3.connect(db)
     conn.execute(
-        "UPDATE stock_scores SET signal='hold', total_score=20 "
+        "UPDATE stock_scores SET signal='hold', trend_score=20 "
         "WHERE stock_code='000045'",
     )
     conn.commit()
@@ -405,6 +409,60 @@ def test_signal_threshold_low_score_must_be_sell(tmp_path):
     t22 = next(c for c in rep.checks if c.name == "T2-2")
     assert t22.status == "fail"
     assert "000045" in t22.detail
+
+
+def test_signal_threshold_high_trend_strong_buy_with_low_total_ok(tmp_path):
+    """추세 추종 전환 회귀: trend≥80 + strong_buy인데 total<45여도 위반 아님.
+
+    전환 전 5축 기반 T2-2는 'total<SELL_SCORE → SELL이어야 함'으로
+    이런 종목을 false positive(41건)로 잡았다. trend 기반에선 정상.
+    """
+    db = _build_db(tmp_path)
+    _seed_healthy(db)
+    conn = sqlite3.connect(db)
+    # 강력매수 종목들의 5축 total을 의도적으로 SELL_SCORE 미만으로 낮춘다.
+    conn.execute(
+        "UPDATE stock_scores SET total_score=20 "
+        "WHERE signal='strong_buy' AND analysis_date='2026-04-28'",
+    )
+    conn.commit()
+    conn.close()
+    rep = run_health_check("2026-04-28", db_path=str(db))
+    t22 = next(c for c in rep.checks if c.name == "T2-2")
+    assert t22.status == "pass"
+
+
+def test_signal_threshold_trend_buy_mislabeled_strong_buy_fails(tmp_path):
+    """trend가 BUY 구간(65~79)인데 strong_buy로 라벨되면 위반."""
+    db = _build_db(tmp_path)
+    _seed_healthy(db)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE stock_scores SET signal='strong_buy', trend_score=70 "
+        "WHERE stock_code='000020'",
+    )
+    conn.commit()
+    conn.close()
+    rep = run_health_check("2026-04-28", db_path=str(db))
+    t22 = next(c for c in rep.checks if c.name == "T2-2")
+    assert t22.status == "fail"
+    assert "000020" in t22.detail
+
+
+def test_signal_threshold_sell_always_allowed(tmp_path):
+    """trend가 높아도 signal=sell은 항상 허용(stoploss 가능) — 위반 아님."""
+    db = _build_db(tmp_path)
+    _seed_healthy(db)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE stock_scores SET signal='sell' "
+        "WHERE analysis_date='2026-04-28'",
+    )
+    conn.commit()
+    conn.close()
+    rep = run_health_check("2026-04-28", db_path=str(db))
+    t22 = next(c for c in rep.checks if c.name == "T2-2")
+    assert t22.status == "pass"
 
 
 # ----------------------------------------------------------------------

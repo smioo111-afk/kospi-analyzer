@@ -380,7 +380,12 @@ RANK_DROP_THRESHOLD = -4         # 4계단 이상 하락
 - T1-4 growth/quality 결손율 / T1-5 FCF 결손율 / T1-6 revenue 결손율
 - T1-7 perf_tracking 갱신 / T1-8 cascade 최근 / T1-9 disclosure_monitor 실행
 - T1-10 prev_revenue 결손율 / T1-11 net_income 결손율 / T1-12 BS 결손율
-- T2-1 점수합 정합 / T2-2 신호 임계 / T2-3 circuit breaker 등
+- T2-1 점수합 정합 / T2-2 신호 임계(**trend_score 기준**) / T2-3 circuit breaker 등
+
+T2-2는 추세 추종 전환(2026-05-28) 반영: `_judge_v2` 미러로 trend_score 기준
+검증(≥80 strong_buy / ≥65 buy / ≥50 hold / <50 sell). signal=sell은 stoploss로
+어떤 신호든 가능하므로 항상 허용, 그 외 신호만 trend 기대값과 대조. 5축
+total_score 기반이던 구버전은 41건 false positive 발생해 폐기.
 
 결손율 검사(T1-5/T1-6/T1-12) 분모는 `rcept_no!=''` 행만 — 우선주/리츠/
 델리스팅 등 DART 미보고 종목은 구조적 결손이므로 자동 제외, 진짜 parser
