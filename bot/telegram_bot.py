@@ -13,6 +13,7 @@ python-telegram-bot v20+ (비동기) 기반
 """
 
 import logging
+from datetime import datetime
 from typing import Any, Optional
 
 from telegram import Update
@@ -287,8 +288,26 @@ class KOSPIBot:
         # score(stock_scores) > v3_log지만, score의 빈 값(0/'')이 v3_log의
         # 의미 있는 값을 덮어쓰지 못하게 한다. (B-MERGE-PROC)
         v3_log = self.db.get_latest_report_log_for_stock(stock_code)
-        if v3_log:
-            score = _merge_keep_nonempty(v3_log, score)
+
+        # TOP 10 이력이 없는 종목도 financial_metrics에서 매출/영익 성장률 폴백.
+        fin_fallback: dict[str, Any] = {}
+        try:
+            fin_year = datetime.now().year - 1
+            fin = self.db.get_financial_metrics(stock_code, fin_year)
+            if fin:
+                rev_g = fin.get("revenue_growth_yoy")
+                op_g = fin.get("op_income_growth_yoy")
+                if rev_g:
+                    fin_fallback["revenue_growth"] = rev_g
+                if op_g:
+                    fin_fallback["op_income_growth"] = op_g
+                fcf = fin.get("free_cash_flow")
+                if fcf is not None:
+                    fin_fallback["free_cash_flow"] = fcf
+        except Exception as e:
+            logger.debug("financial_metrics 폴백 조회 실패 %s: %s", stock_code, e)
+
+        score = _merge_keep_nonempty(fin_fallback, v3_log or {}, score)
 
         history_data = self.db.get_stock_history(stock_code, days=5)
 
