@@ -31,9 +31,10 @@ from config.settings import TelegramConfig
 def _ipv4_request(**kwargs):
     """IPv4 전용 HTTPXRequest.
 
-    서버의 IPv6 경로가 TCP 연결 후 TLS 단계에서 멈춘다. httpx 비동기(anyio)는
-    Happy Eyeballs로 IPv6를 우선 선택하므로 getMe가 타임아웃되어 봇이 기동
-    실패한다. local_address="0.0.0.0" 바인딩으로 IPv4만 사용하게 강제한다.
+    서버의 IPv6 경로가 간헐적으로 TCP 연결 후 TLS 단계에서 멈춘다. httpx 비동기
+    (anyio)는 Happy Eyeballs로 IPv6를 우선 선택하므로, 멈추는 시점에는 getMe가
+    타임아웃되어 봇이 기동 실패한다. local_address="0.0.0.0" 바인딩으로 IPv4만
+    사용하게 강제한다.
     """
     from telegram.request import HTTPXRequest
     return HTTPXRequest(

@@ -42,7 +42,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 ## 3. bot/
 
 ### telegram_bot.py
-- `_ipv4_request(**kw) -> HTTPXRequest` — `httpx.AsyncHTTPTransport(local_address="0.0.0.0")` 주입. 서버 IPv6 경로가 TCP 연결 후 TLS에서 멈추고, httpx 비동기(anyio)는 Happy Eyeballs로 IPv6를 우선 선택하므로 IPv4를 강제한다
+- `_ipv4_request(**kw) -> HTTPXRequest` — `httpx.AsyncHTTPTransport(local_address="0.0.0.0")` 주입. 서버 IPv6 경로가 간헐적으로 TCP 연결 후 TLS에서 멈추고, httpx 비동기(anyio)는 Happy Eyeballs로 IPv6를 우선 선택하므로 IPv4를 강제한다
 - `KOSPIBot()`
   - `build_app(post_init=None)` — `request`와 `get_updates_request`(polling) 모두 `_ipv4_request()`. 화이트리스트 `filters.Chat` (`TELEGRAM_ALLOWED_CHAT_IDS`, 비면 `CHAT_ID`; 둘 다 비면 chat_id -1 더미로 fail-closed)
   - 핸들러: `/start`, `/help`, `/commands`, `/명령어`(MessageHandler regex)
@@ -94,7 +94,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 
 - 정기 잡: 평일 16:30 DB 백업 1개
 - 봇 재시작은 사용자 지시 후에만. 15:45~16:15는 피한다 (과거 분석 사이클 관례)
-- 네트워크: IPv6 경로 불량 → 텔레그램은 IPv4 강제. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
+- 네트워크: IPv6 경로가 간헐적으로 TLS에서 멈춤 (2026-12-08 09:05 실패, 09:20 정상) → 텔레그램은 IPv4 강제. KIS·DART·FRED는 AAAA 레코드가 없어 원래 IPv4 전용. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
 
 ## 9. 테스트 (총 69개)
 

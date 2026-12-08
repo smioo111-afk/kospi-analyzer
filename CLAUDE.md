@@ -8,7 +8,7 @@ KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` �
 - DB: SQLite (`data/kospi_analyzer.db`, WAL mode)
 - 봇: Telegram (/start, /help + 알림 발송). 정기 잡은 16:30 DB 백업뿐
 - 외부 API: KIS (가격/차트/수급)
-- 네트워크: 서버 IPv6 경로가 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
+- 네트워크: 서버 IPv6 경로가 간헐적으로 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
 
 운영 명령:
 - 봇 재시작: `nohup ../venv/bin/python main.py --bot </dev/null >> logs/bot.stdout.log 2>&1 & disown`
