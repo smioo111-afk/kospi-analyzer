@@ -16,6 +16,8 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
+import httpx
+
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -30,6 +32,22 @@ from bot.formatter import MessageFormatter
 from config.settings import TelegramConfig
 from database.models import Database
 from database.history import AnalysisHistory
+
+
+def _ipv4_request(**kwargs):
+    """IPv4 전용 HTTPXRequest.
+
+    서버의 IPv6 경로가 TCP 연결 후 TLS 단계에서 멈춘다. httpx 비동기(anyio)는
+    Happy Eyeballs로 IPv6를 우선 선택하므로 getMe가 타임아웃되어 봇이 기동
+    실패한다. local_address="0.0.0.0" 바인딩으로 IPv4만 사용하게 강제한다.
+    """
+    from telegram.request import HTTPXRequest
+    return HTTPXRequest(
+        httpx_kwargs={"transport": httpx.AsyncHTTPTransport(
+            local_address="0.0.0.0")},
+        **kwargs,
+    )
+
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +115,8 @@ class KOSPIBot:
             raise ValueError("TELEGRAM_BOT_TOKEN이 설정되지 않았습니다")
 
         builder = Application.builder().token(self.cfg.BOT_TOKEN)
+        builder = builder.request(_ipv4_request()).get_updates_request(
+            _ipv4_request())
         if post_init:
             builder = builder.post_init(post_init)
         self._app = builder.build()
@@ -670,7 +690,7 @@ class KOSPIBot:
         try:
             from telegram import Bot
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             for msg in messages:
                 await bot.send_message(
                     chat_id=self.cfg.CHAT_ID,
@@ -727,7 +747,7 @@ class KOSPIBot:
         try:
             from telegram import Bot
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             msg = self.formatter.format_error_message(error, module)
             await bot.send_message(chat_id=chat_id, text=msg)
         except Exception as e:
@@ -744,7 +764,7 @@ class KOSPIBot:
         try:
             from telegram import Bot
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             await bot.send_message(chat_id=self.cfg.CHAT_ID, text=msg)
         except Exception as e:
             logger.error("신호 변경 알림 발송 실패: %s", e)
@@ -780,7 +800,7 @@ class KOSPIBot:
         try:
             from telegram import Bot
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             await bot.send_message(chat_id=chat_id, text=msg)
         except Exception as e:
             logger.error("cascade_skip_alert 발송 실패: %s", e)
@@ -803,7 +823,7 @@ class KOSPIBot:
         try:
             from telegram import Bot
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             await bot.send_message(chat_id=chat_id, text=text)
         except Exception as e:
             logger.error("health_alert 발송 실패: %s", e)
@@ -819,7 +839,7 @@ class KOSPIBot:
             report = self.perf_analyzer.generate_performance_report(period)
             msgs = self.formatter.format_performance_report(report, period)
 
-            bot = Bot(token=self.cfg.BOT_TOKEN)
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
             for msg in msgs:
                 await bot.send_message(chat_id=self.cfg.CHAT_ID, text=msg)
 
