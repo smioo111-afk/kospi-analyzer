@@ -129,6 +129,47 @@ def test_parse_us_daily_stock_and_etf():
     assert us.parse_us_daily(EMPTY_DAILY) is None
 
 
+def test_parse_us_daily_drops_rows_after_ref_date():
+    """2026-12-08 11:02 KST 실응답: 20261208(야간 세션) 행이 맨 앞에 섞여 있다."""
+    nvda = _kis("us_daily_NVDA_NAS_overnight")
+    assert nvda["output2"][0]["xymd"] == "20261208"
+    assert us.parse_us_daily(nvda) == ("20261208", 131.49, 0.47)      # 기준일 없으면 최신
+    assert us.parse_us_daily(nvda, "20261207") == ("20261207", 130.87, -5.72)
+    assert us.parse_us_daily(_kis("us_daily_TSM_NYS_overnight"), "20261207") == \
+        ("20261207", 340.8, -4.91)
+    assert us.parse_us_daily(_kis("us_daily_SPY_AMS_overnight"), "20261207") == \
+        ("20261207", 721.14, -0.95)
+    # 기준일 행이 없으면 기준일 이전 최신 행, 기준일 이하 행이 없으면 빈 결과
+    assert us.parse_us_daily(nvda, "20261205")[0] == "20261204"
+    assert us.parse_us_daily(nvda, "20000101") == ("", None, None)
+
+
+@pytest.mark.asyncio
+async def test_run_after_overnight_session_stores_only_ref_date_rows(db):
+    """KST 11:00 이후 실행: 종목·ETF는 지수 기준일(12-07) 행만 저장, 12-08 행 없음."""
+    overrides = {("HHDFS76240000", ex, sym): _kis(f"us_daily_{sym}_{ex}_overnight")
+                 for sym, ex in (("NVDA", "NAS"), ("TSM", "NYS"), ("SPY", "AMS"))}
+    c, _kis_fake, _ = _collector(db, kis=FakeKIS(overrides))
+    rep = await c.run(now=datetime(2026, 12, 8, 11, 0, tzinfo=KST))
+    assert rep.ref_date == "20261207" and not rep.holiday
+    for m, v in (("us_nvda_close", 130.87), ("us_nvda_chg_pct", -5.72),
+                 ("us_tsm_close", 340.8), ("us_spy_close", 721.14)):
+        assert _row(db, "2026-12-07", m, "KIS")["value"] == v
+    assert db.list_market_daily("2026-12-08") == []
+    assert "NVDA" not in rep.date_mismatch and "SPY" not in rep.date_mismatch
+
+
+@pytest.mark.asyncio
+async def test_symbol_with_only_later_rows_is_null(db):
+    b = _kis("us_daily_NVDA_NAS_overnight")
+    b["output2"] = [r for r in b["output2"] if r["xymd"] > "20261207"]
+    c, _k, _ = _collector(db, kis=FakeKIS({("HHDFS76240000", "NAS", "NVDA"): b}))
+    rep = await c.run(now=datetime(2026, 12, 8, 11, 0, tzinfo=KST))
+    assert rep.failed["us_nvda_close"] == R_NO_DATA
+    assert _row(db, "2026-12-07", "us_nvda_close", "KIS")["value"] is None
+    assert db.list_market_daily("2026-12-08") == []
+
+
 def test_parse_fred_dot_is_missing():
     b = _fred("DGS10")
     b["observations"][0]["value"] = "."

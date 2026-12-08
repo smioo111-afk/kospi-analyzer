@@ -7,6 +7,8 @@
       _close = output2[0].ovrs_nmix_prpr, _chg_pct = output1.prdy_ctrt
       (output1 현재가가 output2[0] 종가와 같을 때만 등락률 저장)
   HHDFS76240000 dailyprice 종목·ETF: us_{sym}_close (clos), us_{sym}_chg_pct (rate)
+      응답에서 지수 기준일(ref_date) 행만 고른다. 23/5 거래 이후 21:00 ET부터
+      다음 거래일 행(야간 세션 시세)이 맨 앞에 붙으므로 기준일 이후 행은 버린다.
       거래소 오지정 시 rt_cd=0 + output2 빈 배열이 온다 → NAS/NYS/AMS 순으로
       재시도하고 최종 거래소를 tr_code에 기록 (예: HHDFS76240000/AMS)
   달러인덱스(DXY): KIS 해외지수 마스터(frgn_code.mst)에 코드 없음 → 미구현
@@ -126,11 +128,23 @@ def index_dates(body: dict) -> list[str]:
             if r.get("stck_bsop_date")]
 
 
-def parse_us_daily(body: dict) -> Optional[tuple[str, Optional[float], Optional[float]]]:
-    """HHDFS76240000 → (최신 거래일, 종가, 등락률). 빈 응답(거래소 오지정)은 None."""
+def parse_us_daily(body: dict, ref_date: Optional[str] = None
+                   ) -> Optional[tuple[str, Optional[float], Optional[float]]]:
+    """HHDFS76240000 → (거래일, 종가, 등락률). 빈 응답(거래소 오지정)은 None.
+
+    ref_date(지수 기준 미국 거래일)가 주어지면 그보다 늦은 행은 버리고 기준일
+    행을 고른다. 23/5 거래(2026-12-06~) 이후 21:00 ET(KST 11:00 무렵)부터는
+    다음 거래일 행(야간 세션 시세)이 맨 앞에 붙기 때문이다. 기준일 행이 없으면
+    기준일 이전 최신 행 (호출자가 거래일 불일치로 보고). 기준일 이하 행이
+    하나도 없으면 ("", None, None).
+    """
     rows = [r for r in body.get("output2") or [] if r.get("xymd")]
     if not rows:
         return None
+    if ref_date:
+        rows = [r for r in rows if r["xymd"] <= ref_date]
+        if not rows:
+            return "", None, None
     latest = max(rows, key=lambda r: r["xymd"])
     return latest["xymd"], _num(latest.get("clos"), True), _num(latest.get("rate"))
 
@@ -348,6 +362,9 @@ class UsSnapshotCollector:
         rep.us_dates = sorted(all_dates)
 
     async def _collect_symbols(self, kis, rep, vals, fail) -> None:
+        # 기준일보다 늦은 행(23/5 야간 세션의 다음 거래일 행)은 저장하지 않는다.
+        # 지수가 모두 실패해 기준일이 없으면 직전 미국 영업일을 상한으로 쓴다.
+        cap = rep.ref_date or rep.expected_date
         for sym, first in SYMBOLS:
             order = (first,) + tuple(e for e in EXCHANGES if e != first)
             parsed, used, had_error = None, None, False
@@ -358,7 +375,7 @@ class UsSnapshotCollector:
                 if body is None:
                     had_error = True
                     continue
-                parsed = parse_us_daily(body)
+                parsed = parse_us_daily(body, cap)
                 if parsed is not None:
                     used = ex
                     break
@@ -370,6 +387,9 @@ class UsSnapshotCollector:
                 continue
             d, close, chg = parsed
             rep.exchanges[sym] = used
+            if not d:            # 응답 행이 모두 기준일 이후 → NULL
+                fail[f"us_{s}_close"] = fail[f"us_{s}_chg_pct"] = R_NO_DATA
+                continue
             if rep.ref_date and d != rep.ref_date:
                 rep.date_mismatch[sym] = d
             tr = f"{TR_OVS_DAILY}/{used}"

@@ -11,7 +11,7 @@ KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` �
 - 네트워크: 서버 IPv6 경로가 간헐적으로 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
 
 운영 명령:
-- 봇 재시작: `nohup ../venv/bin/python main.py --bot </dev/null >> logs/bot.stdout.log 2>&1 & disown`
+- 봇 재시작: `scripts/restart_bot.sh` (PID 파일 `data/bot.pid`로 종료·기동, 생존·잡 6개 확인. 15:30~16:15는 `--force` 없이 거부). `pgrep -f`/`pkill -f` 패턴 사용 금지 (호출한 셸까지 잡힘)
 - 회귀: `/root/kospianal/venv/bin/pytest tests/`
 - DB 백업: `python3 -c "import sqlite3; c=sqlite3.connect('data/kospi_analyzer.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()"` 후 `cp`
 

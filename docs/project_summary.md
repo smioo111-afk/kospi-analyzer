@@ -12,7 +12,7 @@
 - 저장소 경로: `/root/kospianal/kospi-analyzer/`
 - DB: `data/kospi_analyzer.db` (SQLite, WAL). 스코어링 테이블은 드롭하지 않고 보존
 - DART 캐시: `data/dart_cache/` (보존, 현재 사용 코드 없음)
-- 봇 실행: `nohup ../venv/bin/python main.py --bot </dev/null >> logs/bot.stdout.log 2>&1 & disown`
+- 봇 재시작: `scripts/restart_bot.sh` (PID 파일 `data/bot.pid`, cmdline·cwd 확인 후 종료 → 기동 → 생존·잡 6개 확인, 15:30~16:15 거부)
 - 회귀: `/root/kospianal/venv/bin/pytest tests/`
 
 ---
@@ -94,6 +94,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - metric 59개: KIS 54 + FRED 5
   - 지수 FHKST03030100(N): us_{comp,spx,dji,sox}_{close,chg_pct}. close = output2 최신 행, chg_pct = output1.prdy_ctrt (output1 현재가 = 최신 종가일 때만)
   - 종목·ETF HHDFS76240000 dailyprice: us_{sym}_{close,chg_pct} (단위 USD, %). NVDA/AVGO/MU/CRWV(NAS), TSM/ORCL(NYS), XLK XLE XLF XLV XLY XLP XLI XLB XLU XLRE XLC EWY SPY RSP HYG LQD(AMS), IEF(AMS 지정 → 실제 NAS)
+  - 종목·ETF는 응답에서 지수 기준일(ref_date, 없으면 직전 미국 영업일) 행만 저장. 그보다 늦은 행은 버림: 23/5 거래(2026-12-06~) 후 21:00 ET(KST 11:00 무렵)부터 다음 거래일 행(야간 세션 시세)이 맨 앞에 붙음. 기준일 행 없으면 이전 최신 행(거래일 불일치 보고), 기준일 이하 행 없으면 NULL. `parse_us_daily(body, ref_date=None)`
   - 거래소가 틀리면 rt_cd=0 + output2 빈 배열 → 지정 거래소 → NAS→NYS→AMS 순 재시도, 최종 거래소를 tr_code에 (`HHDFS76240000/AMS`)
   - FRED: DGS10→fred_dgs10, DFII10→fred_dfii10, BAMLH0A0HYM2→fred_hy_oas, BAMLC0A0CM→fred_ig_oas, DTWEXBGS→fred_usd_broad. 키 `FRED_API_KEY` (REQUIRED_ENV_VARS 아님, 비면 FRED만 NULL)
   - **fred_usd_broad(DTWEXBGS, Nominal Broad U.S. Dollar Index, 2006-01=100)는 DXY(ICE 달러인덱스, 6개 통화)와 다른 지수다**
@@ -171,7 +172,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 | test_env_example.py / test_env_validation.py | .env.example, 필수 env |
 | test_kis_async.py / test_kis_sync_compat.py / test_kospi_index_parse.py / test_token_cache_permission.py | KIS 클라이언트 |
 | test_market_snapshot.py | 마감 수집기 (fixtures: tests/fixtures/kis/, tests/fixtures/ecos_usdkrw_1530.json) |
-| test_us_snapshot.py | 미국장 수집기 (fixtures: tests/fixtures/kis_us/, tests/fixtures/fred/) |
+| test_us_snapshot.py | 미국장 수집기 (fixtures: tests/fixtures/kis_us/, tests/fixtures/fred/; `*_overnight.json` = 12-08 11:02 야간 세션 행 포함 실응답) |
 | test_market_json.py | JSON 스키마, NULL 보존, 10거래일 제한, 데이터 그대로여도 매 실행 commit·push(archive는 미변경), runs 이어받기, push 재시도·실패 경고, 토큰 마스킹, 만료 알림 (push/pull mock) |
 | test_scheduler.py | 잡 = 백업 + 한국장 2개 + 미국장 2개(06:30/08:30) + 토큰 점검, job_id kwargs, 플래그 off 시 백업만 |
 | test_wal_checkpoint.py | WAL 체크포인트 |
