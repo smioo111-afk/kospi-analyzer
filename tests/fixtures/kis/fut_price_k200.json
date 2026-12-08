@@ -1,0 +1,66 @@
+{
+ "name": "fut_price_k200",
+ "tr_id": "FHMIF10000000",
+ "path": "/uapi/domestic-futureoption/v1/quotations/inquire-price",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "F",
+  "FID_INPUT_ISCD": "A01612"
+ },
+ "http": 200,
+ "elapsed": 0.29,
+ "called_at": "2026-12-08T09:25:13",
+ "body": {
+  "output1": {
+   "hts_kor_isnm": "F 202612",
+   "futs_prpr": "803.40",
+   "futs_prdy_vrss": "-3.40",
+   "prdy_vrss_sign": "5",
+   "futs_prdy_clpr": "806.80",
+   "futs_prdy_ctrt": "-0.42",
+   "acml_vol": "15376",
+   "acml_tr_pbmn": "3064388350",
+   "hts_otst_stpl_qty": "136047",
+   "otst_stpl_qty_icdc": "-4144",
+   "futs_oprc": "793.00",
+   "futs_hgpr": "805.50",
+   "futs_lwpr": "787.30",
+   "futs_mxpr": "871.30",
+   "futs_llam": "742.30",
+   "basis": "0.22",
+   "futs_sdpr": "806.80",
+   "hts_thpr": "802.90",
+   "dprt": "0.06",
+   "crbr_aply_mxpr": "0.00",
+   "crbr_aply_llam": "0.00",
+   "futs_last_tr_date": "20261210",
+   "hts_rmnn_dynu": "3",
+   "futs_lstn_medm_hgpr": "1547.05",
+   "futs_lstn_medm_lwpr": "308.00",
+   "delta_val": "1.0000",
+   "gama": "0.0000",
+   "theta": "0.0000",
+   "vega": "0.0000",
+   "rho": "0.0000",
+   "mrkt_basis": "0.72"
+  },
+  "output2": {
+   "bstp_cls_code": "0001",
+   "hts_kor_isnm": "종합",
+   "bstp_nmix_prpr": "5198.46",
+   "prdy_vrss_sign": "5",
+   "bstp_nmix_prdy_vrss": "-25.48",
+   "bstp_nmix_prdy_ctrt": "-0.49"
+  },
+  "output3": {
+   "bstp_cls_code": "2001",
+   "hts_kor_isnm": "KOSPI200",
+   "bstp_nmix_prpr": "802.68",
+   "prdy_vrss_sign": "5",
+   "bstp_nmix_prdy_vrss": "-4.56",
+   "bstp_nmix_prdy_ctrt": "-0.56"
+  },
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

@@ -133,5 +133,25 @@ async def test_send_error_alert_swallows_send_failure(bot):
         await bot.send_error_alert("boom")  # 예외가 새면 안 됨
 
 
+
+@pytest.mark.asyncio
+async def test_send_message_sends_to_chat_id_with_ipv4(bot):
+    fake_bot = MagicMock()
+    fake_bot.send_message = AsyncMock()
+    with patch("telegram.Bot", return_value=fake_bot) as bot_cls:
+        ok = await bot.send_message("line1\nline2")
+    assert ok is True
+    assert bot_cls.call_args.kwargs.get("request") is not None
+    kwargs = fake_bot.send_message.await_args.kwargs
+    assert kwargs["chat_id"] == "999" and kwargs["text"] == "line1\nline2"
+
+
+@pytest.mark.asyncio
+async def test_send_message_returns_false_on_failure(bot):
+    fake_bot = MagicMock()
+    fake_bot.send_message = AsyncMock(side_effect=RuntimeError("net down"))
+    with patch("telegram.Bot", return_value=fake_bot):
+        assert await bot.send_message("x") is False
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

@@ -2,7 +2,7 @@
 메인 실행 모듈.
 
 APScheduler 기반 정기 잡 + 텔레그램 봇 기동.
-현재 등록 잡: 16:30 자동 DB 백업 (평일).
+현재 등록 잡: 16:30 자동 DB 백업, 15:45·16:50 한국장 마감 수집 (평일).
 
 스코어링 파이프라인(AnalysisPipeline, 15:40 분석 / 00:00 공시 모니터 /
 16:00 자가 진단 / 월간 성과 리포트 / 샘플 알림)은 v-scoring-final 태그로
@@ -26,6 +26,7 @@ from bot.telegram_bot import KOSPIBot
 from collectors.kis_api import KISClient
 from config.settings import (
     LogConfig,
+    PipelineConfig,
     SchedulerConfig,
     validate_required_env,
 )
@@ -135,6 +136,27 @@ def start_scheduler() -> AsyncIOScheduler:
         misfire_grace_time=3600,
     )
     logger.info("스케줄러 등록: 매일 16:30 자동 DB 백업")
+
+    # 한국장 마감 수집 (평일 15:45 잠정치, 16:50 브리핑 직전 갱신).
+    # 휴장일 판정은 잡 내부(KOSPI 일별 최신 영업일 == 오늘)에서 한다.
+    if PipelineConfig.ENABLE_MARKET_SNAPSHOT:
+        from collectors.market_snapshot import scheduled_market_snapshot
+        for hour, minute in PipelineConfig.MARKET_SNAPSHOT_TIMES:
+            scheduler.add_job(
+                scheduled_market_snapshot,
+                CronTrigger(
+                    hour=hour, minute=minute,
+                    day_of_week="mon-fri",
+                    timezone=SchedulerConfig.TIMEZONE,
+                ),
+                id=f"market_snapshot_{hour:02d}{minute:02d}",
+                name=f"한국장 마감 수집 {hour:02d}:{minute:02d}",
+                misfire_grace_time=1800,
+                coalesce=True,
+                max_instances=1,
+            )
+            logger.info("스케줄러 등록: 평일 %02d:%02d 한국장 마감 수집",
+                        hour, minute)
 
     scheduler.start()
     for job in scheduler.get_jobs():

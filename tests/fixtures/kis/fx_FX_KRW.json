@@ -1,0 +1,89 @@
+{
+ "name": "fx_FX_KRW",
+ "tr_id": "FHKST03030100",
+ "path": "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "X",
+  "FID_INPUT_ISCD": "FX@KRW",
+  "FID_INPUT_DATE_1": "20261201",
+  "FID_INPUT_DATE_2": "20261208",
+  "FID_PERIOD_DIV_CODE": "D"
+ },
+ "http": 200,
+ "elapsed": 2.55,
+ "called_at": "2026-12-08T09:25:29",
+ "body": {
+  "output1": {
+   "ovrs_nmix_prdy_vrss": "-0.7000",
+   "prdy_vrss_sign": "5",
+   "prdy_ctrt": "-0.05",
+   "ovrs_nmix_prdy_clpr": "1313.6000",
+   "acml_vol": "0",
+   "hts_kor_isnm": "원/달러(KMB)",
+   "ovrs_nmix_prpr": "1312.9000",
+   "stck_shrn_iscd": "FX@KRW",
+   "ovrs_prod_oprc": "1313.0000",
+   "ovrs_prod_hgpr": "1313.8000",
+   "ovrs_prod_lwpr": "1311.7000"
+  },
+  "output2": [
+   {
+    "stck_bsop_date": "20261208",
+    "ovrs_nmix_prpr": "1312.9000",
+    "ovrs_nmix_oprc": "1313.0000",
+    "ovrs_nmix_hgpr": "1313.8000",
+    "ovrs_nmix_lwpr": "1311.7000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261207",
+    "ovrs_nmix_prpr": "1313.6000",
+    "ovrs_nmix_oprc": "1320.5000",
+    "ovrs_nmix_hgpr": "1320.5000",
+    "ovrs_nmix_lwpr": "1310.4000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261204",
+    "ovrs_nmix_prpr": "1318.2000",
+    "ovrs_nmix_oprc": "1320.0000",
+    "ovrs_nmix_hgpr": "1326.0000",
+    "ovrs_nmix_lwpr": "1314.6000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261203",
+    "ovrs_nmix_prpr": "1319.6000",
+    "ovrs_nmix_oprc": "1326.5000",
+    "ovrs_nmix_hgpr": "1326.7000",
+    "ovrs_nmix_lwpr": "1318.5000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261202",
+    "ovrs_nmix_prpr": "1326.3000",
+    "ovrs_nmix_oprc": "1328.5000",
+    "ovrs_nmix_hgpr": "1329.1000",
+    "ovrs_nmix_lwpr": "1323.7000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261201",
+    "ovrs_nmix_prpr": "1328.8000",
+    "ovrs_nmix_oprc": "1326.1000",
+    "ovrs_nmix_hgpr": "1329.1000",
+    "ovrs_nmix_lwpr": "1322.6000",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   }
+  ],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

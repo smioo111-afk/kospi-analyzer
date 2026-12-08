@@ -154,3 +154,19 @@ class KOSPIBot:
             await bot.send_message(chat_id=chat_id, text=msg)
         except Exception as e:
             logger.error("에러 알림 발송 실패: %s", e)
+
+    async def send_message(self, text: str) -> bool:
+        """CHAT_ID로 일반 메시지를 보낸다 (4000자 초과 시 분할). 실패는 로그만."""
+        if not self.cfg.BOT_TOKEN or not self.cfg.CHAT_ID:
+            logger.warning("텔레그램 미설정 — 메시지 발송 생략")
+            return False
+        try:
+            from telegram import Bot
+
+            bot = Bot(token=self.cfg.BOT_TOKEN, request=_ipv4_request())
+            for chunk in self.formatter._split_messages(text.split("\n")):
+                await bot.send_message(chat_id=self.cfg.CHAT_ID, text=chunk)
+            return True
+        except Exception as e:
+            logger.error("텔레그램 메시지 발송 실패: %s", e)
+            return False

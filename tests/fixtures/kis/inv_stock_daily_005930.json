@@ -1,0 +1,20 @@
+{
+ "name": "inv_stock_daily_005930",
+ "tr_id": "FHPTJ04160001",
+ "path": "/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "J",
+  "FID_INPUT_ISCD": "005930",
+  "FID_INPUT_DATE_1": "20261208",
+  "FID_ORG_ADJ_PRC": "",
+  "FID_ETC_CLS_CODE": ""
+ },
+ "http": 200,
+ "elapsed": 0.27,
+ "called_at": "2026-12-08T09:25:12",
+ "body": {
+  "rt_cd": "2",
+  "msg_cd": "OPSQ2001",
+  "msg1": "TIME LIMIT 00:00 ~ 15:40"
+ }
+}

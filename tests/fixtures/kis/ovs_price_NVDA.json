@@ -1,0 +1,31 @@
+{
+ "name": "ovs_price_NVDA",
+ "tr_id": "HHDFS00000300",
+ "path": "/uapi/overseas-price/v1/quotations/price",
+ "params": {
+  "AUTH": "",
+  "EXCD": "NAS",
+  "SYMB": "NVDA"
+ },
+ "http": 200,
+ "elapsed": 0.33,
+ "called_at": "2026-12-08T09:25:42",
+ "body": {
+  "output": {
+   "rsym": "DNASNVDA",
+   "zdiv": "4",
+   "base": "138.8100",
+   "pvol": "345830899",
+   "last": "130.8700",
+   "sign": "5",
+   "diff": "7.9400",
+   "rate": "-5.72",
+   "tvol": "248441163",
+   "tamt": "32385036842",
+   "ordy": "매도불가"
+  },
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

@@ -4,10 +4,10 @@
 
 ## 프로젝트 개요
 
-KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` 태그(브랜치 `archive/scoring-system`)로 아카이브됨 (2026-12-08). 한국장·미국장 마감 데이터 수집기 예정 (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`).
+KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` 태그(브랜치 `archive/scoring-system`)로 아카이브됨 (2026-12-08). 한국장 마감 수집기 운영 중 (`collectors/market_snapshot.py` → `market_daily`), 미국장 수집기 예정.
 - DB: SQLite (`data/kospi_analyzer.db`, WAL mode)
-- 봇: Telegram (/start, /help + 알림 발송). 정기 잡은 16:30 DB 백업뿐
-- 외부 API: KIS (가격/차트/수급)
+- 봇: Telegram (/start, /help + 알림 발송). 정기 잡: 평일 15:45·16:50 마감 수집, 16:30 DB 백업
+- 외부 API: KIS (모의투자 키, 초당 2건), ECOS (`ECOS_API_KEY`), FRED 키 보유(미사용)
 - 네트워크: 서버 IPv6 경로가 간헐적으로 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
 
 운영 명령:
@@ -72,4 +72,6 @@ raw URL은 동일 유지되므로 채팅 Claude에서는 자동으로 최신 fet
 | 메시지 형식 | `bot/formatter.py` |
 | 스케줄 잡 | `main.py:start_scheduler` |
 | KIS API | `collectors/kis_api.py` |
+| 마감 수집기 | `collectors/market_snapshot.py` |
+| KIS TR 프로브 | `scripts/probe/kis_probe.py` |
 | DB 백업 | `tools/backup_db.py` |

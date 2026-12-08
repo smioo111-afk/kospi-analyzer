@@ -1,0 +1,80 @@
+{
+ "name": "ovs_idx_COMP",
+ "tr_id": "FHKST03030100",
+ "path": "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "N",
+  "FID_INPUT_ISCD": "COMP",
+  "FID_INPUT_DATE_1": "20261201",
+  "FID_INPUT_DATE_2": "20261208",
+  "FID_PERIOD_DIV_CODE": "D"
+ },
+ "http": 200,
+ "elapsed": 2.27,
+ "called_at": "2026-12-08T09:25:22",
+ "body": {
+  "output1": {
+   "ovrs_nmix_prdy_vrss": "-360.74",
+   "prdy_vrss_sign": "5",
+   "prdy_ctrt": "-1.49",
+   "ovrs_nmix_prdy_clpr": "24186.78",
+   "acml_vol": "9294387700",
+   "hts_kor_isnm": "나스닥 종합",
+   "ovrs_nmix_prpr": "23826.04",
+   "stck_shrn_iscd": "COMP",
+   "ovrs_prod_oprc": "23908.50",
+   "ovrs_prod_hgpr": "23971.64",
+   "ovrs_prod_lwpr": "23720.30"
+  },
+  "output2": [
+   {
+    "stck_bsop_date": "20261207",
+    "ovrs_nmix_prpr": "23826.04",
+    "ovrs_nmix_oprc": "23908.50",
+    "ovrs_nmix_hgpr": "23971.64",
+    "ovrs_nmix_lwpr": "23720.30",
+    "acml_vol": "9294387700",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261204",
+    "ovrs_nmix_prpr": "24186.78",
+    "ovrs_nmix_oprc": "24385.99",
+    "ovrs_nmix_hgpr": "24531.22",
+    "ovrs_nmix_lwpr": "24063.13",
+    "acml_vol": "9319586200",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261203",
+    "ovrs_nmix_prpr": "24773.02",
+    "ovrs_nmix_oprc": "24566.87",
+    "ovrs_nmix_hgpr": "24865.43",
+    "ovrs_nmix_lwpr": "24506.61",
+    "acml_vol": "11799528200",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261202",
+    "ovrs_nmix_prpr": "24689.01",
+    "ovrs_nmix_oprc": "24681.47",
+    "ovrs_nmix_hgpr": "24782.67",
+    "ovrs_nmix_lwpr": "24551.68",
+    "acml_vol": "8956405600",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261201",
+    "ovrs_nmix_prpr": "24800.05",
+    "ovrs_nmix_oprc": "24563.88",
+    "ovrs_nmix_hgpr": "24841.78",
+    "ovrs_nmix_lwpr": "24491.31",
+    "acml_vol": "9905399000",
+    "mod_yn": "N"
+   }
+  ],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

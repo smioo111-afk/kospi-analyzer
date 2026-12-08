@@ -19,10 +19,12 @@
 ## 1. 구조
 
 ```
-main.py                 진입점: 로깅, 스케줄러(16:30 백업), 봇 기동
+main.py                 진입점: 로깅, 스케줄러(16:30 백업, 15:45·16:50 마감 수집), 봇 기동
 bot/telegram_bot.py     KOSPIBot: /start /help, 에러 알림, IPv4 transport
 bot/formatter.py        MessageFormatter: 에러 메시지, 4096자 분할
 collectors/kis_api.py   KIS Open API 비동기 클라이언트 (+ sync 래퍼)
+collectors/market_snapshot.py  한국장 마감 수집기 → market_daily
+scripts/probe/kis_probe.py     KIS TR 1회 호출 프로브 (작업 3 조사, 출력은 scripts/probe/out/)
 config/settings.py      KIS/DART/Telegram/Scheduler/Pipeline/DB/Log 설정, 필수 env 검증
 database/models.py      Database: 연결, WAL 체크포인트, 테이블 생성
 tools/backup_db.py      자동 DB 백업 (스케줄 + CLI)
@@ -36,6 +38,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `is_trading_day() -> bool` — 주말 False, 평일은 KIS 삼성전자(005930) 현재가·거래량으로 판정, 오류 시 True (안전 실행). 현재 호출처 없음 (수집기에서 재사용 예정)
 - `start_scheduler() -> AsyncIOScheduler` — 잡 등록 후 start, `get_jobs()`를 로그에 기록하고 scheduler 반환
   - `daily_auto_backup`: 평일 16:30 `tools.backup_db.scheduled_auto_backup` (misfire 1h)
+  - `market_snapshot_1545`, `market_snapshot_1650`: 평일 `collectors.market_snapshot.scheduled_market_snapshot` (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`, misfire 30분, max_instances 1)
 - `main()` — 스케줄러 단독 모드 (`python main.py`)
 - `run_bot()` — `python main.py --bot`. `validate_required_env()` → `KOSPIBot().build_app(post_init=start_scheduler)` → `run_polling(drop_pending_updates=True)`
 
@@ -46,6 +49,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `KOSPIBot()`
   - `build_app(post_init=None)` — `request`와 `get_updates_request`(polling) 모두 `_ipv4_request()`. 화이트리스트 `filters.Chat` (`TELEGRAM_ALLOWED_CHAT_IDS`, 비면 `CHAT_ID`; 둘 다 비면 chat_id -1 더미로 fail-closed)
   - 핸들러: `/start`, `/help`, `/commands`, `/명령어`(MessageHandler regex)
+  - `send_message(text) -> bool` — CHAT_ID로 발송 (4000자 분할), 실패는 로그만
   - `send_error_alert(error, module="")` — `ERROR_CHAT_ID` 우선, 없으면 `CHAT_ID`. 토큰 없으면 무시, 발송 실패는 로그만 남김
 
 ### formatter.py
@@ -60,16 +64,32 @@ deploy/, Dockerfile, docker-compose.yml               배포
   - 단건: `aget_stock_price(code)`, `aget_daily_chart(code, days=60, end_date=None)`, `aget_investor_trading(code, days=25)`, `aget_kospi_index()`, `aget_kospi_daily_index(days=30, end_date=None)`, `aget_kospi_stock_list()`, `acheck_token()`
   - 배치(gather + 실패 격리, 실패율 > fail_threshold면 `KISBatchFailureError`): `aget_all_stock_prices(codes)`, `aget_all_daily_charts(codes, days=60)`, `aget_all_investor_trading(codes, days=25)`
   - sync 래퍼: `get_stock_price`, `get_daily_chart`, `get_investor_trading`, `get_kospi_stock_list`, `get_kospi_index`, `get_kospi_daily_index`, `get_all_*`, `check_token`
+- `arequest(path, tr_id, params)` — 임의 TR GET, 원본 dict. MAX_RETRIES(3)회 시도 후 `KISAPIError`
 - 예외: `KISAPIError`, `KISBatchFailureError(KISAPIError)`
+
+## 4-1. collectors/market_snapshot.py — 한국장 마감 수집기
+
+- `MarketSnapshotCollector(db, kis_factory, master_loader, ecos_fetch, kis_key, ecos_key, sleep).run(now) -> RunReport`
+- 영업일 판정: 주말 제외 + KOSPI 일별(FHPUP02120000) 최신 `stck_bsop_date == 오늘`. 같은 응답에서 직전 2거래일을 얻는다
+- metric 27개 (`METRICS`): kospi_/kosdaq_{close,chg_pct,high,low,tr_pbmn}, vkospi, adv_count/dec_count/unch_count/upper_limit/lower_limit(당일만), investor_{frgn,orgn,prsn}_{kospi,kosdaq}(백만원), k200f_close, ktb3y, ktb10y, usdkrw_final_0200, usdkrw_1530(ECOS)
+- TR: FHPUP02120000(0001/1001/0503), FHPUP02100000(0001), FHPTJ04040000(KSP/KSQ), FHMIF10000000+FHKIF03020100(근월물), FHKST03030100(I/Y0101·Y0106, X/FX@KRW), ECOS 731Y003/0000003
+- 근월물: KIS 선물 마스터(fo_idx_code_mts.mst.zip) → 상품종류 1 + 기초자산 2001 만기순 → `futs_last_tr_date < 오늘`이면 차월물. 과거일 k200f_close는 같은 근월물(tr_code) 행이 있을 때만 갱신
+- 저장: 당일 is_final=0, 값 없으면 NULL 행 (앞 실행 값은 실패한 실행이 덮지 않음). 직전 2거래일: 값 다르면 revised_from/revised_at + is_final=1, NULL→값은 "채움". 못 받은 과거 값으로 덮지 않음
+- 재시도: KIS는 KISClient(3회), ECOS 3회(1s·2s 백오프). 실패 사유: 호출 실패 / 데이터 없음 / 키 없음
+- 호출 한도: 모의 서버 `PipelineConfig.KIS_PAPER_RATE_PER_SEC`(2), 실전은 KISConfig.RATE_LIMIT_PER_SEC
+- 제외: frgn_futures_net — K2I/F001 12/04 외국인 1,350,442백만원 ≠ 보도 1조5,640억
+- `scheduled_market_snapshot()` — 실행 후 텔레그램 1건 (성공/실패/실패 metric/revised/채움). 비영업일 무발송
+- FX@KRW 종가 = 야간 포함 최종 종가(02:00, ECOS 731Y003/0000013과 일치). 15:30 종가는 ECOS 0000003 (usdkrw_1530)
 
 ## 5. database/models.py
 
 - `Database(db_path=None)` — 기본 `DBConfig.DB_PATH`
   - `_get_conn()` — `check_same_thread=False`, `journal_mode=WAL`, `foreign_keys=ON`, `wal_autocheckpoint=1000`
   - `checkpoint_wal(mode="PASSIVE")` — PASSIVE/TRUNCATE, 실패는 warning
-  - `_init_tables()` — 보존 테이블 생성 + 과거 ALTER 마이그레이션(멱등): analysis_results, stock_scores, watchlist, portfolio, daily_report_log, performance_tracking, financial_metrics, stock_master, disclosure_impacts, sector_averages
+  - `_init_tables()` — `market_daily` (PK trade_date+metric+source) + 보존 테이블 생성 + 과거 ALTER 마이그레이션(멱등): analysis_results, stock_scores, watchlist, portfolio, daily_report_log, performance_tracking, financial_metrics, stock_master, disclosure_impacts, sector_averages
+  - `get_market_daily(trade_date, metric, source)`, `upsert_market_daily(row)`, `list_market_daily(trade_date)`
   - `close()`
-- CRUD 헬퍼는 아카이브됨. **스키마 변경 금지** (별도 마이그레이션 PR)
+- 스코어링 CRUD 헬퍼는 아카이브됨. **스키마 변경 금지** (별도 마이그레이션 PR)
 
 ## 6. tools/backup_db.py
 
@@ -83,37 +103,36 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `.env` 로드: `config/.env` 우선, 없으면 루트 `.env`
 - `KISConfig` — APP_KEY/SECRET, BASE_URL(기본 모의 `openapivts…:29443`), RATE_LIMIT_PER_SEC 15, MAX_RETRIES 3
 - `DARTConfig` — API_KEY, BASE_URL (현재 사용 코드 없음, 수집기 확장 대비 보존)
+- `ECOSConfig` — API_KEY(`ECOS_API_KEY`), BASE_URL
 - `TelegramConfig` — BOT_TOKEN, CHAT_ID, ERROR_CHAT_ID, MAX_MESSAGE_LENGTH 4000, `allowed_chat_ids()`
 - `SchedulerConfig` — TIMEZONE (기본 Asia/Seoul). 나머지 시각 상수는 과거 파이프라인용으로 현재 미사용
-- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = False` (마감 데이터 수집기, 구현 예정)
+- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = True`, `MARKET_SNAPSHOT_TIMES = ((15,45),(16,50))`, `KIS_PAPER_RATE_PER_SEC = 2`
 - `DBConfig` — DB_PATH, HISTORY_RETENTION_DAYS 365
 - `LogConfig` — LEVEL, LOG_DIR `logs`, 10MB×5
 - `REQUIRED_ENV_VARS` / `validate_required_env()` — KIS_APP_KEY, KIS_APP_SECRET, DART_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID. 비거나 공백이면 `EnvironmentError`
 
 ## 8. 운영
 
-- 정기 잡: 평일 16:30 DB 백업 1개
+- 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업
 - 봇 재시작은 사용자 지시 후에만. 15:45~16:15는 피한다 (과거 분석 사이클 관례)
 - 네트워크: IPv6 경로가 간헐적으로 TLS에서 멈춤 (2026-12-08 09:05 실패, 09:20 정상) → 텔레그램은 IPv4 강제. KIS·DART·FRED는 AAAA 레코드가 없어 원래 IPv4 전용. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
 
-## 9. 테스트 (총 69개)
+## 9. 테스트
 
-| 파일 | 개수 | 대상 |
-|---|---|---|
-| test_backup.py | 15 | tools/backup_db |
-| test_bot_auth.py | 5 | 화이트리스트, 핸들러 filter |
-| test_bot_commands.py | 7 | /start /help, 핸들러 집합, IPv4 transport(request+get_updates), 에러 알림 |
-| test_env_example.py | 3 | .env.example ↔ REQUIRED_ENV_VARS |
-| test_env_validation.py | 5 | validate_required_env |
-| test_kis_async.py | 14 | KISClient async |
-| test_kis_sync_compat.py | 8 | sync 래퍼 |
-| test_kospi_index_parse.py | 3 | KOSPI 지수 파싱 |
-| test_scheduler.py | 1 | start_scheduler 잡 = daily_auto_backup 1개 |
-| test_token_cache_permission.py | 4 | 토큰 캐시 권한 |
-| test_wal_checkpoint.py | 4 | WAL 체크포인트 |
+| 파일 | 대상 |
+|---|---|
+| test_backup.py | tools/backup_db |
+| test_bot_auth.py | 화이트리스트, 핸들러 filter |
+| test_bot_commands.py | /start /help, 핸들러 집합, IPv4 transport(request+get_updates), 에러 알림, send_message |
+| test_env_example.py / test_env_validation.py | .env.example, 필수 env |
+| test_kis_async.py / test_kis_sync_compat.py / test_kospi_index_parse.py / test_token_cache_permission.py | KIS 클라이언트 |
+| test_market_snapshot.py | 마감 수집기 (fixtures: tests/fixtures/kis/, tests/fixtures/ecos_usdkrw_1530.json) |
+| test_scheduler.py | 잡 = 백업 + 마감 수집 2개, 플래그 off 시 백업만 |
+| test_wal_checkpoint.py | WAL 체크포인트 |
 
 ## 10. 마일스톤
 
 - 2026-05-28: 추세 추종(Trend Score) 전환
 - 2026-12-08: 스코어링 정기 잡 비활성화 → 스코어링 코드 삭제, `v-scoring-final` 태그로 아카이브. 텔레그램 IPv4 강제
-- 다음: 한국장·미국장 마감 데이터 수집기 (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`)
+- 2026-12-08: 한국장 마감 수집기 (market_daily)
+- 다음: 미국장 수집기 (FRED 포함)

@@ -42,6 +42,12 @@ class DARTConfig:
     CACHE_DAYS: int = 90
 
 
+class ECOSConfig:
+    """한국은행 ECOS Open API (원/달러 15:30 종가 등)."""
+    API_KEY: str = os.getenv("ECOS_API_KEY", "")
+    BASE_URL: str = "https://ecos.bok.or.kr/api"
+
+
 class TelegramConfig:
     BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -77,10 +83,15 @@ class SchedulerConfig:
 class PipelineConfig:
     """파이프라인 on/off 스위치.
 
-    ENABLE_MARKET_SNAPSHOT: 한국장·미국장 마감 데이터 수집기 (구현 예정).
+    ENABLE_MARKET_SNAPSHOT: 한국장 마감 수집기 (collectors/market_snapshot.py).
+        평일 15:45(당일 잠정치), 16:50(브리핑 직전 갱신) 실행, 영업일만 수집.
     16:30 DB 백업 잡은 플래그와 무관하게 항상 등록된다.
     """
-    ENABLE_MARKET_SNAPSHOT: bool = False
+    ENABLE_MARKET_SNAPSHOT: bool = True
+    MARKET_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((15, 45), (16, 50))
+    # 모의투자 서버 초당 호출 한도. KIS 공식 예제(kis_auth.py)의 모의 0.5초
+    # 간격과 같다. 실전 서버는 KISConfig.RATE_LIMIT_PER_SEC를 쓴다.
+    KIS_PAPER_RATE_PER_SEC: int = 2
 
 
 class DBConfig:

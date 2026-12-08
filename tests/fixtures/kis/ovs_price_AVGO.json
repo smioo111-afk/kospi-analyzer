@@ -1,0 +1,31 @@
+{
+ "name": "ovs_price_AVGO",
+ "tr_id": "HHDFS00000300",
+ "path": "/uapi/overseas-price/v1/quotations/price",
+ "params": {
+  "AUTH": "",
+  "EXCD": "NAS",
+  "SYMB": "AVGO"
+ },
+ "http": 200,
+ "elapsed": 3.23,
+ "called_at": "2026-12-08T09:25:49",
+ "body": {
+  "output": {
+   "rsym": "DNASAVGO",
+   "zdiv": "4",
+   "base": "317.1800",
+   "pvol": "28288604",
+   "last": "310.2200",
+   "sign": "5",
+   "diff": "6.9600",
+   "rate": "-2.19",
+   "tvol": "17614018",
+   "tamt": "5444833709",
+   "ordy": "매도불가"
+  },
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

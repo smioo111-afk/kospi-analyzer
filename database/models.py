@@ -6,6 +6,8 @@
 daily_report_log, performance_tracking, financial_metrics, stock_master,
 disclosure_impacts, sector_averages)은 데이터 보존을 위해 계속 생성·유지한다.
 CRUD 헬퍼는 v-scoring-final 태그로 아카이브됨.
+
+market_daily: 한국장 마감 수집기 저장소 (2026-12-08 신설).
 """
 
 import logging
@@ -282,6 +284,20 @@ class Database:
             -- 업종 평균: 월요일 전종목 스캔에서 동적 계산되어 저장된다.
             -- scorer.py가 _calc_fair_value/_score_sector_per 호출 시
             -- settings.py 고정값보다 우선 조회한다.
+            CREATE TABLE IF NOT EXISTS market_daily (
+                trade_date   TEXT NOT NULL,     -- YYYY-MM-DD (한국 영업일)
+                metric       TEXT NOT NULL,     -- 예: kospi_close
+                value        REAL,              -- 못 받으면 NULL (행은 남긴다)
+                unit         TEXT NOT NULL,     -- 원본 단위 (환산 안 함)
+                source       TEXT NOT NULL,     -- KIS / ECOS
+                tr_code      TEXT NOT NULL,     -- TR(또는 통계코드)/종목코드
+                collected_at TEXT NOT NULL,     -- 관측 시각 (응답에 시각 필드 없음)
+                is_final     INTEGER NOT NULL DEFAULT 0,
+                revised_from REAL,              -- 확정치 재수집으로 바뀌기 전 값
+                revised_at   TEXT,
+                PRIMARY KEY (trade_date, metric, source)
+            );
+
             CREATE TABLE IF NOT EXISTS sector_averages (
                 sector TEXT PRIMARY KEY,
                 avg_per REAL DEFAULT 0,
@@ -361,6 +377,41 @@ class Database:
 
         conn.commit()
         logger.info("데이터베이스 초기화 완료: %s", self.db_path)
+
+    # ================================================================
+    # market_daily (한국장 마감 수집기)
+    # ================================================================
+    def get_market_daily(
+        self, trade_date: str, metric: str, source: str,
+    ) -> Optional[sqlite3.Row]:
+        return self._get_conn().execute(
+            "SELECT * FROM market_daily "
+            "WHERE trade_date=? AND metric=? AND source=?",
+            (trade_date, metric, source),
+        ).fetchone()
+
+    def upsert_market_daily(self, row: dict) -> None:
+        """market_daily 1행을 INSERT 또는 전체 컬럼 UPDATE한다.
+
+        값 비교·revised_from 결정은 호출자(collectors.market_snapshot)가 한다.
+        """
+        cols = ("trade_date", "metric", "value", "unit", "source", "tr_code",
+                "collected_at", "is_final", "revised_from", "revised_at")
+        conn = self._get_conn()
+        conn.execute(
+            f"INSERT INTO market_daily ({', '.join(cols)}) "
+            f"VALUES ({', '.join('?' for _ in cols)}) "
+            "ON CONFLICT(trade_date, metric, source) DO UPDATE SET "
+            + ", ".join(f"{c}=excluded.{c}" for c in cols[2:]),
+            tuple(row.get(c) for c in cols),
+        )
+        conn.commit()
+
+    def list_market_daily(self, trade_date: str) -> list[sqlite3.Row]:
+        return self._get_conn().execute(
+            "SELECT * FROM market_daily WHERE trade_date=? "
+            "ORDER BY source, metric", (trade_date,),
+        ).fetchall()
 
     def close(self) -> None:
         """DB 연결을 닫는다."""

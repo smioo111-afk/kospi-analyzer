@@ -1,0 +1,79 @@
+{
+ "name": "bond2_Y0106",
+ "tr_id": "FHKST03030100",
+ "path": "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "I",
+  "FID_INPUT_ISCD": "Y0106",
+  "FID_INPUT_DATE_1": "20261201",
+  "FID_INPUT_DATE_2": "20261208",
+  "FID_PERIOD_DIV_CODE": "D"
+ },
+ "http": 200,
+ "elapsed": 0.34,
+ "called_at": "2026-12-08T09:27:14",
+ "body": {
+  "output1": {
+   "ovrs_nmix_prdy_vrss": "-0.0510",
+   "prdy_vrss_sign": "5",
+   "prdy_ctrt": "-1.30",
+   "ovrs_nmix_prdy_clpr": "3.9290",
+   "hts_kor_isnm": "국고채 10년",
+   "ovrs_nmix_prpr": "3.8780",
+   "stck_shrn_iscd": "Y0106",
+   "ovrs_prod_oprc": "3.8780",
+   "ovrs_prod_hgpr": "3.8780",
+   "ovrs_prod_lwpr": "3.8780"
+  },
+  "output2": [
+   {
+    "stck_bsop_date": "20261207",
+    "ovrs_nmix_prpr": "3.8780",
+    "ovrs_nmix_oprc": "3.8780",
+    "ovrs_nmix_hgpr": "3.8780",
+    "ovrs_nmix_lwpr": "3.8780",
+    "acml_vol": "",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261204",
+    "ovrs_nmix_prpr": "3.9290",
+    "ovrs_nmix_oprc": "3.9290",
+    "ovrs_nmix_hgpr": "3.9290",
+    "ovrs_nmix_lwpr": "3.9290",
+    "acml_vol": "",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261203",
+    "ovrs_nmix_prpr": "3.9560",
+    "ovrs_nmix_oprc": "3.9560",
+    "ovrs_nmix_hgpr": "3.9560",
+    "ovrs_nmix_lwpr": "3.9560",
+    "acml_vol": "",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261202",
+    "ovrs_nmix_prpr": "3.9300",
+    "ovrs_nmix_oprc": "3.9300",
+    "ovrs_nmix_hgpr": "3.9300",
+    "ovrs_nmix_lwpr": "3.9300",
+    "acml_vol": "",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261201",
+    "ovrs_nmix_prpr": "3.8600",
+    "ovrs_nmix_oprc": "3.8600",
+    "ovrs_nmix_hgpr": "3.8600",
+    "ovrs_nmix_lwpr": "3.8600",
+    "acml_vol": "",
+    "mod_yn": "N"
+   }
+  ],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

@@ -34,3 +34,6 @@ logs/
 
 # KIS API 토큰 캐시
 token_cache/
+
+# KIS 프로브 출력 (scripts/probe/kis_probe.py)
+scripts/probe/out/

@@ -324,6 +324,16 @@ class KISClient:
             f"API 호출 실패: {path} ({last_err}, "
             f"최대 재시도 {KISConfig.MAX_RETRIES}회 초과)")
 
+    async def arequest(
+        self, path: str, tr_id: str, params: dict[str, str],
+    ) -> dict[str, Any]:
+        """임의 TR GET (원본 응답 dict 반환).
+
+        rt_cd != "0"·HTTP 오류·네트워크 오류는 KISConfig.MAX_RETRIES회
+        (최초 1 + 재시도 2) 시도 후 KISAPIError.
+        """
+        return await self._request_get(path=path, tr_id=tr_id, params=params)
+
     # ---------- 단건 async ----------
     async def aget_stock_price(self, stock_code: str) -> dict[str, Any]:
         """주식 현재가 시세 조회 (async)."""
