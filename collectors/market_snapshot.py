@@ -10,16 +10,19 @@
       adv_count, dec_count, unch_count, upper_limit, lower_limit
   KIS FHPTJ04040000 inquire-investor-daily-by-market (KSP / KSQ)
       investor_{frgn,orgn,prsn}_{kospi,kosdaq} — 순매수 금액
+  KIS FHPTJ04040000 (K2I / F001) — frgn_futures_net_all_qty (계약),
+      frgn_futures_net_all_amt (백만원). 전 월물 합산. 미니선물 포함 여부 미확인,
+      검증 미완료 (복수 언론 보도와 3거래일 대조 후 확정).
   KIS FHKIF03020100 inquire-daily-fuopchartprice — k200f_close (근월물)
       근월물은 KIS 선물 마스터(fo_idx_code_mts.mst)에서 KOSPI200 선물 목록을
       받아 FHMIF10000000의 futs_last_tr_date로 판정한다 (코드 하드코딩 없음).
   KIS FHKST03030100 inquire-daily-chartprice
       ktb3y (I/Y0101), ktb10y (I/Y0106), usdkrw_final_0200 (X/FX@KRW)
       FX@KRW 종가는 야간장 포함 최종 종가(02:00)이다 (ECOS 731Y003/0000013과 일치).
+      usdkrw_final_0200은 당일 행을 저장하지 않는다 (야간장 진행 중). 직전
+      거래일 값만 처음부터 is_final=1로 저장하고, revised/채움 알림에서 뺀다.
   ECOS 731Y003/0000003 — usdkrw_1530 (원/달러 15:30 종가)
 
-제외: frgn_futures_net. K2I/F001의 2026-12-04 외국인 선물 순매수(1조3,504억)가
-보도값(1조5,640억)과 달라 파라미터를 확정하지 못했다.
 
 저장 규칙:
   - 단위는 원본 그대로 (unit 컬럼). 환산·추정 없음.
@@ -87,6 +90,7 @@ class MetricSpec:
     source: str
     tr: str                  # 기본 tr_code (값을 못 받은 NULL 행에도 기록)
     history: bool = True     # False면 당일만 (재수집 제외)
+    today: bool = True       # False면 당일 행 미저장, 직전 거래일부터 (확정치만)
 
 
 METRICS: tuple[MetricSpec, ...] = (
@@ -101,10 +105,13 @@ METRICS: tuple[MetricSpec, ...] = (
     *(MetricSpec(f"investor_{who}_{m}", "백만원", KIS, f"{TR_INVESTOR_DAILY}/{mk}")
       for m, mk in (("kospi", "KSP"), ("kosdaq", "KSQ"))
       for who in ("frgn", "orgn", "prsn")),
+    MetricSpec("frgn_futures_net_all_qty", "계약", KIS, f"{TR_INVESTOR_DAILY}/K2I"),
+    MetricSpec("frgn_futures_net_all_amt", "백만원", KIS, f"{TR_INVESTOR_DAILY}/K2I"),
     MetricSpec("k200f_close", "pt", KIS, TR_FUT_DAILY),   # 값이 있으면 /근월물코드
     MetricSpec("ktb3y", "%", KIS, f"{TR_OVS_DAILY}/Y0101"),
     MetricSpec("ktb10y", "%", KIS, f"{TR_OVS_DAILY}/Y0106"),
-    MetricSpec("usdkrw_final_0200", "원", KIS, f"{TR_OVS_DAILY}/FX@KRW"),
+    MetricSpec("usdkrw_final_0200", "원", KIS, f"{TR_OVS_DAILY}/FX@KRW",
+               today=False),
     MetricSpec("usdkrw_1530", "원", ECOS, ECOS_USDKRW_1530),
 )
 METRIC_BY_NAME = {m.name: m for m in METRICS}
@@ -178,6 +185,20 @@ def parse_investor_daily(body: dict, market: str) -> dict[str, dict[str, Optiona
             f"investor_frgn_{market}": _num(r.get("frgn_ntby_tr_pbmn")),
             f"investor_orgn_{market}": _num(r.get("orgn_ntby_tr_pbmn")),
             f"investor_prsn_{market}": _num(r.get("prsn_ntby_tr_pbmn")),
+        }
+    return out
+
+
+def parse_futures_investor_daily(body: dict) -> dict[str, dict[str, Optional[float]]]:
+    """FHPTJ04040000 (K2I/F001) output → 외국인 선물 순매수 {계약, 백만원}."""
+    out: dict[str, dict[str, Optional[float]]] = {}
+    for r in body.get("output") or []:
+        d = r.get("stck_bsop_date")
+        if not d:
+            continue
+        out[d] = {
+            "frgn_futures_net_all_qty": _num(r.get("frgn_ntby_qty")),
+            "frgn_futures_net_all_amt": _num(r.get("frgn_ntby_tr_pbmn")),
         }
     return out
 
@@ -446,6 +467,18 @@ class MarketSnapshotCollector:
                 self._put_daily(values, parse_investor_daily(body, market), dates,
                                 f"{TR_INVESTOR_DAILY}/{mk}")
 
+        # 외국인 선물 순매수 (전 월물 합산, 검증 미완료)
+        body = await self._kis(
+            kis, _Q + "inquire-investor-daily-by-market", TR_INVESTOR_DAILY,
+            {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": "2001",
+             "FID_INPUT_DATE_1": today, "FID_INPUT_ISCD_1": "K2I",
+             "FID_INPUT_DATE_2": today, "FID_INPUT_ISCD_2": "F001"})
+        if body is None:
+            fail(["frgn_futures_net_all_qty", "frgn_futures_net_all_amt"], R_ERROR)
+        else:
+            self._put_daily(values, parse_futures_investor_daily(body), dates,
+                            f"{TR_INVESTOR_DAILY}/K2I")
+
         # KOSPI200 선물 근월물
         await self._collect_futures(kis, today, dates, values, fail)
 
@@ -534,6 +567,9 @@ class MarketSnapshotCollector:
         ts = now.isoformat(timespec="seconds")
         iso = lambda d: f"{d[:4]}-{d[4:6]}-{d[6:]}"  # noqa: E731
         for spec in METRICS:
+            if not spec.today:
+                self._store_prev_only(rep, spec, dates, values, failed, ts, iso)
+                continue
             # 당일: 값이 없어도 NULL 행을 남긴다
             obs = values.get((today, spec.name))
             if obs is None or obs.value is None:
@@ -553,6 +589,28 @@ class MarketSnapshotCollector:
                     continue          # 못 받은 과거 값으로 DB를 덮지 않는다
                 self._store_past(rep, spec, d, iso(d), obs, ts)
 
+    def _store_prev_only(self, rep, spec, dates, values, failed, ts, iso) -> None:
+        """당일 행 없이 직전 2거래일만 저장 (usdkrw_final_0200).
+
+        성공/실패 집계는 직전 거래일(dates[1]) 기준. revised/채움 알림은 하지
+        않는다 (DB의 revised_from/revised_at 기록은 남긴다).
+        """
+        if len(dates) < 2:
+            rep.failed[spec.name] = failed.get(spec.name, R_ERROR)
+            return
+        prev = dates[1]
+        obs = values.get((prev, spec.name))
+        if obs is None or obs.value is None:
+            rep.failed[spec.name] = failed.get(spec.name, R_NO_DATA)
+            if self.db.get_market_daily(iso(prev), spec.name, spec.source) is None:
+                self.db.upsert_market_daily(self._row(spec, iso(prev), None, ts, 0))
+        else:
+            rep.succeeded.append(spec.name)
+        for d in dates[1:]:
+            obs = values.get((d, spec.name))
+            if obs is not None and obs.value is not None:
+                self._store_past(rep, spec, d, iso(d), obs, ts, notify=False)
+
     def _row(self, spec, trade_date, obs, ts, is_final, revised_from=None,
              revised_at=None) -> dict:
         return {
@@ -571,7 +629,7 @@ class MarketSnapshotCollector:
             return  # 앞 실행(15:45)에서 받은 값을 실패한 실행이 NULL로 덮지 않는다
         self.db.upsert_market_daily(self._row(spec, trade_date, obs, ts, 0))
 
-    def _store_past(self, rep, spec, d, trade_date, obs, ts) -> None:
+    def _store_past(self, rep, spec, d, trade_date, obs, ts, notify=True) -> None:
         old = self.db.get_market_daily(trade_date, spec.name, spec.source)
         if spec.name == "k200f_close" and (old is None or old["tr_code"] != obs.tr_code):
             # 근월물 교체 직후: 과거일의 근월물과 지금 근월물이 다르면 비교 불가
@@ -581,13 +639,15 @@ class MarketSnapshotCollector:
             return
         if old["value"] is None:
             self.db.upsert_market_daily(self._row(spec, trade_date, obs, ts, 1))
-            rep.filled.append((d, spec.name, obs.value))
+            if notify:
+                rep.filled.append((d, spec.name, obs.value))
             return
         if abs(old["value"] - obs.value) > 1e-9:
             self.db.upsert_market_daily(self._row(
                 spec, trade_date, obs, ts, 1,
                 revised_from=old["value"], revised_at=ts))
-            rep.revised.append((d, spec.name, old["value"], obs.value))
+            if notify:
+                rep.revised.append((d, spec.name, old["value"], obs.value))
             return
         if not old["is_final"]:
             row = dict(old)

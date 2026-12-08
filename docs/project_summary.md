@@ -71,13 +71,14 @@ deploy/, Dockerfile, docker-compose.yml               배포
 
 - `MarketSnapshotCollector(db, kis_factory, master_loader, ecos_fetch, kis_key, ecos_key, sleep).run(now) -> RunReport`
 - 영업일 판정: 주말 제외 + KOSPI 일별(FHPUP02120000) 최신 `stck_bsop_date == 오늘`. 같은 응답에서 직전 2거래일을 얻는다
-- metric 27개 (`METRICS`): kospi_/kosdaq_{close,chg_pct,high,low,tr_pbmn}, vkospi, adv_count/dec_count/unch_count/upper_limit/lower_limit(당일만), investor_{frgn,orgn,prsn}_{kospi,kosdaq}(백만원), k200f_close, ktb3y, ktb10y, usdkrw_final_0200, usdkrw_1530(ECOS)
-- TR: FHPUP02120000(0001/1001/0503), FHPUP02100000(0001), FHPTJ04040000(KSP/KSQ), FHMIF10000000+FHKIF03020100(근월물), FHKST03030100(I/Y0101·Y0106, X/FX@KRW), ECOS 731Y003/0000003
+- metric 29개 (`METRICS`): kospi_/kosdaq_{close,chg_pct,high,low,tr_pbmn}, vkospi, adv_count/dec_count/unch_count/upper_limit/lower_limit(당일만), investor_{frgn,orgn,prsn}_{kospi,kosdaq}(백만원), frgn_futures_net_all_qty(계약)/_amt(백만원), k200f_close, ktb3y, ktb10y, usdkrw_final_0200, usdkrw_1530(ECOS)
+- TR: FHPUP02120000(0001/1001/0503), FHPUP02100000(0001), FHPTJ04040000(KSP/KSQ, K2I/F001), FHMIF10000000+FHKIF03020100(근월물), FHKST03030100(I/Y0101·Y0106, X/FX@KRW), ECOS 731Y003/0000003
 - 근월물: KIS 선물 마스터(fo_idx_code_mts.mst.zip) → 상품종류 1 + 기초자산 2001 만기순 → `futs_last_tr_date < 오늘`이면 차월물. 과거일 k200f_close는 같은 근월물(tr_code) 행이 있을 때만 갱신
 - 저장: 당일 is_final=0, 값 없으면 NULL 행 (앞 실행 값은 실패한 실행이 덮지 않음). 직전 2거래일: 값 다르면 revised_from/revised_at + is_final=1, NULL→값은 "채움". 못 받은 과거 값으로 덮지 않음
 - 재시도: KIS는 KISClient(3회), ECOS 3회(1s·2s 백오프). 실패 사유: 호출 실패 / 데이터 없음 / 키 없음
 - 호출 한도: 모의 서버 `PipelineConfig.KIS_PAPER_RATE_PER_SEC`(2), 실전은 KISConfig.RATE_LIMIT_PER_SEC
-- 제외: frgn_futures_net — K2I/F001 12/04 외국인 1,350,442백만원 ≠ 보도 1조5,640억
+- frgn_futures_net_all_qty/_amt (FHPTJ04040000, K2I/F001): KOSPI200 선물 외국인 순매수, 전 월물 합산. 미니선물 포함 여부 미확인. **검증 미완료 — 복수 언론 보도와 3거래일 대조 후 확정**. (12/04 값 6,451계약·1,350,442백만원은 단일 블로그 출처 1조5,640억과 달랐으나 그 출처는 검증 기준으로 부적합)
+- usdkrw_final_0200: 당일 행 미저장 (야간장 진행 중). 직전 거래일 값만 처음부터 is_final=1. revised/채움 텔레그램 알림 제외 (DB revised_from 기록은 남김). 성공/실패는 직전 거래일 기준
 - `scheduled_market_snapshot()` — 실행 후 텔레그램 1건 (성공/실패/실패 metric/revised/채움). 비영업일 무발송
 - FX@KRW 종가 = 야간 포함 최종 종가(02:00, ECOS 731Y003/0000013과 일치). 15:30 종가는 ECOS 0000003 (usdkrw_1530)
 

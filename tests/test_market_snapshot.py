@@ -40,6 +40,7 @@ BASE_RESPONSES = {
     ("FHPUP02100000", "0001"): "idx_price_kospi",
     ("FHPTJ04040000", "KSP"): "inv_mkt_daily_ksp",
     ("FHPTJ04040000", "KSQ"): "inv_mkt_daily_ksq",
+    ("FHPTJ04040000", "K2I"): "inv_mkt_daily_fut",
     ("FHMIF10000000", "A01612"): "fut_price_k200",
     ("FHKIF03020100", "A01612"): "fut_daily_k200",
     ("FHKST03030100", "Y0101"): "bond2_Y0101",
@@ -98,6 +99,9 @@ def db(tmp_path):
     d = Database(str(tmp_path / "t.db"))
     yield d
     d.close()
+
+
+TODAY_METRICS = {m.name for m in ms.METRICS if m.today}
 
 
 def _rows(db, date):
@@ -161,12 +165,17 @@ async def test_run_stores_every_metric_for_today(db):
     c, _ = _collector(db)
     rep = await c.run(T_1545)
     today = _rows(db, "2026-12-08")
-    assert set(today) == {m.name for m in ms.METRICS}          # 27행, 생략 없음
+    assert set(today) == TODAY_METRICS                     # 당일 행 생략 없음
+    assert "usdkrw_final_0200" not in today                # 야간장 진행 중 → 당일 미저장
     assert all(r["is_final"] == 0 for r in today.values())
     assert today["kospi_close"]["value"] == 5190.95
     assert today["kospi_tr_pbmn"]["unit"] == "백만원"
     assert today["k200f_close"]["tr_code"] == "FHKIF03020100/A01612"
-    assert today["usdkrw_final_0200"]["value"] == 1312.9
+    assert today["frgn_futures_net_all_qty"]["value"] == 643.0
+    assert today["frgn_futures_net_all_qty"]["unit"] == "계약"
+    assert today["frgn_futures_net_all_amt"]["value"] == 123863.0
+    assert today["frgn_futures_net_all_amt"]["unit"] == "백만원"
+    assert today["frgn_futures_net_all_amt"]["tr_code"] == "FHPTJ04040000/K2I"
     # ECOS 당일 미게시 → NULL 행 + 실패 집계
     assert today["usdkrw_1530"]["value"] is None
     assert today["usdkrw_1530"]["tr_code"] == "731Y003/0000003"
@@ -178,6 +187,9 @@ async def test_run_stores_every_metric_for_today(db):
     assert prev["kospi_close"]["value"] == 5223.94 and prev["kospi_close"]["is_final"] == 1
     assert prev["usdkrw_1530"]["value"] == 1314.4
     assert prev["usdkrw_final_0200"]["value"] == 1313.6     # 두 환율은 별개 metric
+    assert prev["usdkrw_final_0200"]["is_final"] == 1       # 처음부터 확정
+    assert prev["frgn_futures_net_all_qty"]["value"] == 1606.0
+    assert _rows(db, "2026-12-04")["frgn_futures_net_all_amt"]["value"] == 1350442.0
     assert "adv_count" not in prev                          # 이력 없는 항목 재수집 제외
     assert "k200f_close" not in prev                        # 기존 행 없으면 과거 선물은 안 채움
     assert len(rep.succeeded) + len(rep.failed) == len(ms.METRICS)
@@ -344,8 +356,8 @@ async def test_missing_kis_key_nulls_only_kis_metrics(db):
     kis_metrics = {m.name for m in ms.METRICS if m.source == ms.KIS}
     assert {m for m, r in rep.failed.items() if r == ms.R_NO_KEY} == kis_metrics
     today = _rows(db, "2026-12-08")
-    assert set(today) == {m.name for m in ms.METRICS}
-    assert all(today[m]["value"] is None for m in kis_metrics)
+    assert set(today) == TODAY_METRICS
+    assert all(today[m]["value"] is None for m in kis_metrics & TODAY_METRICS)
 
 
 @pytest.mark.asyncio
@@ -372,3 +384,65 @@ async def test_telegram_text_lists_counts_and_failures(db):
     assert f"성공 {len(rep.succeeded)} / 실패 {len(rep.failed)}" in text
     assert "usdkrw_1530(데이터 없음)" in text
     assert "revised: 없음" in text
+
+
+# ----------------------------------------------------------------------
+# 외국인 선물 순매수 (전 월물 합산)
+# ----------------------------------------------------------------------
+def test_parse_futures_investor_daily():
+    p = ms.parse_futures_investor_daily(_body("inv_mkt_daily_fut_20261204"))
+    assert p["20261204"] == {"frgn_futures_net_all_qty": 6451.0,
+                             "frgn_futures_net_all_amt": 1350442.0}
+
+
+@pytest.mark.asyncio
+async def test_futures_investor_failure_nulls_both_metrics(db):
+    kis = FakeKIS(missing=[("FHPTJ04040000", "K2I")])
+    c, _ = _collector(db, kis=kis)
+    rep = await c.run(T_1545)
+    today = _rows(db, "2026-12-08")
+    for m in ("frgn_futures_net_all_qty", "frgn_futures_net_all_amt"):
+        assert today[m]["value"] is None and rep.failed[m] == ms.R_ERROR
+    assert today["investor_frgn_kospi"]["value"] == -131412.0
+
+
+# ----------------------------------------------------------------------
+# usdkrw_final_0200: 당일 미저장, 직전 거래일 확정치만, 알림 제외
+# ----------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_usdkrw_final_revision_is_recorded_but_not_notified(db):
+    db.upsert_market_daily({
+        "trade_date": "2026-12-07", "metric": "usdkrw_final_0200", "value": 1310.0,
+        "unit": "원", "source": "KIS", "tr_code": "FHKST03030100/FX@KRW",
+        "collected_at": "2026-12-07T16:50:00+09:00", "is_final": 1,
+        "revised_from": None, "revised_at": None})
+    c, _ = _collector(db)
+    rep = await c.run(T_1545)
+    r = _rows(db, "2026-12-07")["usdkrw_final_0200"]
+    assert r["value"] == 1313.6 and r["revised_from"] == 1310.0   # DB 감사 기록은 남김
+    assert not any(m == "usdkrw_final_0200" for _, m, _, _ in rep.revised)
+    assert "usdkrw_final_0200" not in rep.telegram_text().split("revised:")[1]
+    assert "usdkrw_final_0200" in rep.succeeded                   # 직전 거래일 기준 성공
+
+
+@pytest.mark.asyncio
+async def test_usdkrw_final_failure_reported_and_null_prev_row(db):
+    kis = FakeKIS(missing=[("FHKST03030100", "FX@KRW")])
+    c, _ = _collector(db, kis=kis)
+    rep = await c.run(T_1545)
+    assert rep.failed["usdkrw_final_0200"] == ms.R_ERROR
+    assert "usdkrw_final_0200" not in _rows(db, "2026-12-08")
+    prev = _rows(db, "2026-12-07")["usdkrw_final_0200"]
+    assert prev["value"] is None and prev["is_final"] == 0        # 나중에 채움 대상
+
+
+@pytest.mark.asyncio
+async def test_usdkrw_final_null_prev_filled_silently(db):
+    kis = FakeKIS(missing=[("FHKST03030100", "FX@KRW")])
+    c, _ = _collector(db, kis=kis)
+    await c.run(T_1545)
+    c2, _ = _collector(db)
+    rep = await c2.run(datetime(2026, 12, 8, 16, 50, tzinfo=KST))
+    prev = _rows(db, "2026-12-07")["usdkrw_final_0200"]
+    assert prev["value"] == 1313.6 and prev["is_final"] == 1
+    assert not any(m == "usdkrw_final_0200" for _, m, _ in rep.filled)
