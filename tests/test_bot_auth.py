@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -69,8 +69,7 @@ def test_build_app_attaches_chat_filter_to_all_handlers():
         import bot.telegram_bot as bot_mod
         importlib.reload(bot_mod)
 
-        # DB는 mock
-        bot = bot_mod.KOSPIBot(db=MagicMock())
+        bot = bot_mod.KOSPIBot()
         app = bot.build_app()
 
         # 등록된 모든 CommandHandler가 filters를 갖는지 확인
@@ -81,7 +80,8 @@ def test_build_app_attaches_chat_filter_to_all_handlers():
             h for group in app.handlers.values() for h in group
             if isinstance(h, CommandHandler)
         ]
-        assert len(handlers) >= 11, f"명령어 핸들러 11개+ 등록 필요, got {len(handlers)}"
+        commands = {c for h in handlers for c in h.commands}
+        assert commands == {"start", "help", "commands"}, commands
 
         for h in handlers:
             f = h.filters
@@ -105,7 +105,7 @@ def test_build_app_uses_dummy_filter_when_no_allowed():
         import importlib
         import bot.telegram_bot as bot_mod
         importlib.reload(bot_mod)
-        bot = bot_mod.KOSPIBot(db=MagicMock())
+        bot = bot_mod.KOSPIBot()
         app = bot.build_app()  # 예외 X (build는 통과)
 
         from telegram.ext import CommandHandler

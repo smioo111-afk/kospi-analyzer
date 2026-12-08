@@ -4,10 +4,11 @@
 
 ## 프로젝트 개요
 
-KOSPI 저평가 기업 분석 시스템.
+KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` 태그(브랜치 `archive/scoring-system`)로 아카이브됨 (2026-12-08). 한국장·미국장 마감 데이터 수집기 예정 (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`).
 - DB: SQLite (`data/kospi_analyzer.db`, WAL mode)
-- 봇: Telegram (15:40 평일 정기 분석 + /command 인터랙티브)
-- 외부 API: KIS (가격/차트/수급), DART (재무/공시)
+- 봇: Telegram (/start, /help + 알림 발송). 정기 잡은 16:30 DB 백업뿐
+- 외부 API: KIS (가격/차트/수급)
+- 네트워크: 서버 IPv6 경로가 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
 
 운영 명령:
 - 봇 재시작: `nohup ../venv/bin/python main.py --bot </dev/null >> logs/bot.stdout.log 2>&1 & disown`
@@ -52,7 +53,6 @@ raw URL은 동일 유지되므로 채팅 Claude에서는 자동으로 최신 fet
 - **봇 재시작은 사용자 지시 후만** (자동 재시작 금지)
 - **commit은 사용자 명시적 지시 시만** (작업 끝나도 commit 자동 X)
 - 회귀 테스트 통과 확인 후 머지
-- T1-9 health check 1건은 무관 pre-existing 실패 (날짜 하드코딩 이슈, 무시 OK)
 
 ## 알려진 환경
 
@@ -66,11 +66,10 @@ raw URL은 동일 유지되므로 채팅 Claude에서는 자동으로 최신 fet
 
 | 의도 | 파일 |
 |---|---|
-| 점수 계산 로직 | `analysis/scorer.py` |
-| 매수 분류 | `analysis/buy_state.py` |
-| 임계값 변경 | `config/settings.py` |
-| DB 스키마 | `database/models.py:_init_tables` (L91~) |
-| 봇 명령 추가 | `bot/telegram_bot.py:build_app` (L86~) |
+| 설정·플래그 | `config/settings.py` (`PipelineConfig`) |
+| DB 스키마 | `database/models.py:_init_tables` |
+| 봇 명령 추가 | `bot/telegram_bot.py:build_app` |
 | 메시지 형식 | `bot/formatter.py` |
-| 자정 모니터 | `analysis/disclosure_impact.py` |
-| 운영 흐름 전체 | `main.py:run_daily_analysis` (~600줄) |
+| 스케줄 잡 | `main.py:start_scheduler` |
+| KIS API | `collectors/kis_api.py` |
+| DB 백업 | `tools/backup_db.py` |

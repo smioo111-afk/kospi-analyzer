@@ -4,10 +4,8 @@ from config.settings import (
     KISConfig,
     DARTConfig,
     TelegramConfig,
-    ScoringConfig,
-    SignalConfig,
-    StopLossConfig,
     SchedulerConfig,
+    PipelineConfig,
     DBConfig,
     LogConfig,
 )
@@ -16,10 +14,8 @@ __all__ = [
     "KISConfig",
     "DARTConfig",
     "TelegramConfig",
-    "ScoringConfig",
-    "SignalConfig",
-    "StopLossConfig",
     "SchedulerConfig",
+    "PipelineConfig",
     "DBConfig",
     "LogConfig",
 ]

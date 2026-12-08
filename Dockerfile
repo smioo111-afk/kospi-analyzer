@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 소스 복사
 COPY config/ config/
 COPY collectors/ collectors/
-COPY analysis/ analysis/
+COPY tools/ tools/
 COPY bot/ bot/
 COPY database/ database/
 COPY main.py .
