@@ -510,6 +510,19 @@ class SchedulerConfig:
     TIMEZONE: str = os.getenv("TIMEZONE", "Asia/Seoul")
 
 
+class PipelineConfig:
+    """파이프라인 on/off 스위치 (코드·DB는 보존, 스케줄 잡만 제어).
+
+    ENABLE_SCORING: 종목 스코어링 관련 정기 잡 (15:40 일일 분석, 00:00 공시
+        모니터, 16:00 자가 진단, 월간 성과 리포트, 샘플 알림) 등록 여부.
+        False면 텔레그램 수동 명령(/report, /stock 등)만 동작한다.
+    ENABLE_MARKET_SNAPSHOT: 한국장·미국장 마감 데이터 수집기 (구현 예정).
+    16:30 DB 백업 잡은 두 플래그와 무관하게 항상 등록된다.
+    """
+    ENABLE_SCORING: bool = False
+    ENABLE_MARKET_SNAPSHOT: bool = False
+
+
 class DBConfig:
     DB_PATH: str = os.getenv("DB_PATH", "data/kospi_analyzer.db")
     HISTORY_RETENTION_DAYS: int = 365

@@ -29,6 +29,7 @@ from collectors.dart_api import DARTClient
 from collectors.kis_api import KISClient, KISAPIError
 from config.settings import (
     LogConfig,
+    PipelineConfig,
     SchedulerConfig,
     SignalConfig,
     validate_required_env,
@@ -992,33 +993,35 @@ def start_scheduler() -> None:
     """
     scheduler = AsyncIOScheduler(timezone=SchedulerConfig.TIMEZONE)
 
-    # 매일 장 마감 후 분석 실행
-    scheduler.add_job(
-        scheduled_analysis,
-        CronTrigger(
-            hour=SchedulerConfig.DATA_COLLECT_HOUR,
-            minute=SchedulerConfig.DATA_COLLECT_MINUTE,
-            day_of_week="mon-fri",
-            timezone=SchedulerConfig.TIMEZONE,
-        ),
-        id="daily_analysis",
-        name="일일 KOSPI 분석",
-        misfire_grace_time=3600,  # 1시간 이내 지연 허용
-    )
+    # PipelineConfig.ENABLE_SCORING=False면 스코어링 잡 미등록 (코드 보존).
+    if PipelineConfig.ENABLE_SCORING:
+        # 매일 장 마감 후 분석 실행
+        scheduler.add_job(
+            scheduled_analysis,
+            CronTrigger(
+                hour=SchedulerConfig.DATA_COLLECT_HOUR,
+                minute=SchedulerConfig.DATA_COLLECT_MINUTE,
+                day_of_week="mon-fri",
+                timezone=SchedulerConfig.TIMEZONE,
+            ),
+            id="daily_analysis",
+            name="일일 KOSPI 분석",
+            misfire_grace_time=3600,  # 1시간 이내 지연 허용
+        )
 
-    # 매월 1일 09:00 성과 리포트 자동 발송
-    scheduler.add_job(
-        scheduled_performance_report,
-        CronTrigger(
-            day=1,
-            hour=9,
-            minute=0,
-            timezone=SchedulerConfig.TIMEZONE,
-        ),
-        id="monthly_performance",
-        name="월간 성과 리포트",
-        misfire_grace_time=7200,
-    )
+        # 매월 1일 09:00 성과 리포트 자동 발송
+        scheduler.add_job(
+            scheduled_performance_report,
+            CronTrigger(
+                day=1,
+                hour=9,
+                minute=0,
+                timezone=SchedulerConfig.TIMEZONE,
+            ),
+            id="monthly_performance",
+            name="월간 성과 리포트",
+            misfire_grace_time=7200,
+        )
 
     # 매일 16:30 자동 DB 백업 (health check 후, retain 30일).
     # 기존 .bak_before_* 수동 백업은 패턴 매칭으로 보존됨.
@@ -1036,74 +1039,83 @@ def start_scheduler() -> None:
     )
     logger.info("스케줄러 등록: 매일 16:30 자동 DB 백업")
 
-    # 매일 16:00 자가 진단 (분석 사이클 후 데이터 무결성 + 로직 정합성 검증).
-    # warning/fail 발생 시만 텔레그램 알림. 평소엔 logs/health_check.log에만 기록.
-    from monitoring.health_check import scheduled_health_check
-    scheduler.add_job(
-        scheduled_health_check,
-        CronTrigger(
-            hour=16, minute=0,
-            day_of_week="mon-fri",
-            timezone=SchedulerConfig.TIMEZONE,
-        ),
-        id="daily_health_check",
-        name="자가 진단 (Tier 1+2)",
-        misfire_grace_time=3600,
-    )
-    logger.info("스케줄러 등록: 매일 16:00 자가 진단")
-
-    # A1 Phase 4: 매일 00:00 공시 모니터.
-    # 어제 KOSPI 공시 → 분석 종목 한정 영향 분석 + impacts 저장.
-    # 당일 15:43 일일 리포트에서 자동 로드되어 화면에 노출.
-    # 휴일 무관 매일 실행 (DART 공시는 휴일에도 일부 발생).
-    scheduler.add_job(
-        daily_disclosure_monitor,
-        CronTrigger(
-            hour=0, minute=0,
-            timezone=SchedulerConfig.TIMEZONE,
-        ),
-        id="daily_disclosure_monitor",
-        name="공시 모니터 (어제 → 영향 분석)",
-        misfire_grace_time=3600,
-    )
-    logger.info("스케줄러 등록: 매일 00:00 공시 모니터")
-
-    # 일회성: performance_tracking 유효 샘플 30건 도달 시 텔레그램 알림.
-    # 플래그 파일 존재하면 잡 내부에서 즉시 종료 (재발송 방지).
-    # 알림 수신 후 docs/sample_notifier_cleanup.md 절차로 제거.
-    from tools.sample_threshold_notifier import (
-        FLAG_PATH as _SAMPLE_FLAG_PATH,
-        scheduled_job as _sample_threshold_job,
-    )
-    if not _SAMPLE_FLAG_PATH.exists():
+    # PipelineConfig.ENABLE_SCORING=False면 스코어링 잡 미등록 (코드 보존).
+    if PipelineConfig.ENABLE_SCORING:
+        # 매일 16:00 자가 진단 (분석 사이클 후 데이터 무결성 + 로직 정합성 검증).
+        # warning/fail 발생 시만 텔레그램 알림. 평소엔 logs/health_check.log에만 기록.
+        from monitoring.health_check import scheduled_health_check
         scheduler.add_job(
-            _sample_threshold_job,
+            scheduled_health_check,
             CronTrigger(
-                hour=16, minute=30,
+                hour=16, minute=0,
                 day_of_week="mon-fri",
                 timezone=SchedulerConfig.TIMEZONE,
             ),
-            id="sample_threshold_notifier",
-            name="샘플 30개 도달 알림 (일회성)",
+            id="daily_health_check",
+            name="자가 진단 (Tier 1+2)",
             misfire_grace_time=3600,
         )
+        logger.info("스케줄러 등록: 매일 16:00 자가 진단")
+
+        # A1 Phase 4: 매일 00:00 공시 모니터.
+        # 어제 KOSPI 공시 → 분석 종목 한정 영향 분석 + impacts 저장.
+        # 당일 15:43 일일 리포트에서 자동 로드되어 화면에 노출.
+        # 휴일 무관 매일 실행 (DART 공시는 휴일에도 일부 발생).
+        scheduler.add_job(
+            daily_disclosure_monitor,
+            CronTrigger(
+                hour=0, minute=0,
+                timezone=SchedulerConfig.TIMEZONE,
+            ),
+            id="daily_disclosure_monitor",
+            name="공시 모니터 (어제 → 영향 분석)",
+            misfire_grace_time=3600,
+        )
+        logger.info("스케줄러 등록: 매일 00:00 공시 모니터")
+
+        # 일회성: performance_tracking 유효 샘플 30건 도달 시 텔레그램 알림.
+        # 플래그 파일 존재하면 잡 내부에서 즉시 종료 (재발송 방지).
+        # 알림 수신 후 docs/sample_notifier_cleanup.md 절차로 제거.
+        from tools.sample_threshold_notifier import (
+            FLAG_PATH as _SAMPLE_FLAG_PATH,
+            scheduled_job as _sample_threshold_job,
+        )
+        if not _SAMPLE_FLAG_PATH.exists():
+            scheduler.add_job(
+                _sample_threshold_job,
+                CronTrigger(
+                    hour=16, minute=30,
+                    day_of_week="mon-fri",
+                    timezone=SchedulerConfig.TIMEZONE,
+                ),
+                id="sample_threshold_notifier",
+                name="샘플 30개 도달 알림 (일회성)",
+                misfire_grace_time=3600,
+            )
+            logger.info(
+                "스케줄러 등록: 매일 16:30 샘플 30개 알림 (일회성)")
+        else:
+            logger.info(
+                "샘플 30개 알림 이미 발송됨 → 잡 등록 스킵 (%s)",
+                _SAMPLE_FLAG_PATH,
+            )
+
         logger.info(
-            "스케줄러 등록: 매일 16:30 샘플 30개 알림 (일회성)")
+            "스케줄러 등록: 매일 %02d:%02d (월~금, %s)",
+            SchedulerConfig.DATA_COLLECT_HOUR,
+            SchedulerConfig.DATA_COLLECT_MINUTE,
+            SchedulerConfig.TIMEZONE,
+        )
+        logger.info("스케줄러 등록: 매월 1일 09:00 성과 리포트")
     else:
         logger.info(
-            "샘플 30개 알림 이미 발송됨 → 잡 등록 스킵 (%s)",
-            _SAMPLE_FLAG_PATH,
-        )
-
-    logger.info(
-        "스케줄러 등록: 매일 %02d:%02d (월~금, %s)",
-        SchedulerConfig.DATA_COLLECT_HOUR,
-        SchedulerConfig.DATA_COLLECT_MINUTE,
-        SchedulerConfig.TIMEZONE,
-    )
-    logger.info("스케줄러 등록: 매월 1일 09:00 성과 리포트")
+            "PipelineConfig.ENABLE_SCORING=False → 스코어링 잡 미등록 "
+            "(일일 분석/월간 성과/자가 진단/공시 모니터/샘플 알림)")
 
     scheduler.start()
+    for job in scheduler.get_jobs():
+        logger.info("등록된 잡: id=%s name=%s next=%s",
+                    job.id, job.name, job.next_run_time)
 
 
 # ================================================================

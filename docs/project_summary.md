@@ -11,7 +11,7 @@
 - DB: `data/kospi_analyzer.db` (SQLite, WAL)
 - 캐시: `data/dart_cache/{code}_{year}_{quarter}.parquet`
 - 봇 실행: `nohup ../venv/bin/python main.py --bot &`
-- 정기 분석: 매일 15:40 (월~금, Asia/Seoul)
+- 정기 분석: 매일 15:40 (월~금, Asia/Seoul)  ※ 2026-12-08부터 비활성 (`PipelineConfig.ENABLE_SCORING=False`, 수동 명령만 동작)
 
 ---
 
@@ -35,7 +35,7 @@ DART API ┼─→ collectors ┼─ signals (신호 판정)       ├─ stock_
 
 ### 진입점
 - `run_bot()` — telegram polling + scheduler 시작
-- `start_scheduler()` — APScheduler 등록 (15:40 분석, 00:00 공시, 16:00 자가진단, 16:30 백업)
+- `start_scheduler()` — APScheduler 등록. `PipelineConfig.ENABLE_SCORING`이 True일 때만 15:40 분석, 00:00 공시, 16:00 자가진단, 월간 성과(1일 09:00), 샘플 알림 등록. 16:30 백업은 항상 등록. 시작 시 `get_jobs()`를 로그에 기록
 - `is_trading_day()` — 한국 영업일 판정
 
 ### `class AnalysisPipeline`
@@ -450,6 +450,10 @@ total_score 기반이던 구버전은 41건 false positive 발생해 폐기.
 - `ATR_PROFILES = {aggressive:1.5, conservative:2.0, safe:3.0}`
 - `HARD_STOP_LOSS_PCT=-7.0` (절대 한도)
 - `CONSECUTIVE_DOWN_DAYS=3` (경고)
+
+### `class PipelineConfig`
+- ENABLE_SCORING False (2026-12-08 스코어링 정기 잡 비활성, 코드·DB 보존. 아카이브: 브랜치 `archive/scoring-system`, 태그 `v-scoring-final`)
+- ENABLE_MARKET_SNAPSHOT False (한국장·미국장 마감 수집기, 구현 예정)
 
 ### `class SchedulerConfig`
 - DATA_COLLECT 15:40, ANALYSIS 15:55, REPORT 16:00, SEND 16:05, DB_SAVE 16:10
