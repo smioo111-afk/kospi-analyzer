@@ -14,8 +14,10 @@
 규칙:
   - 값은 DB 원본 그대로 (반올림·단위 환산 없음). NULL은 "value": null로 남긴다.
   - 쓰기 전 json.loads로 재검증. 실패하면 아무 파일도 쓰지 않고 push 안 함.
-  - generated_at·generated_by·runs.*.at 만 다른 경우 "내용 같음"으로 보고
-    파일을 다시 쓰지 않는다. 바뀐 파일이 없으면 commit 생략.
+  - latest.json은 매 실행 새로 쓰고 commit·push한다 (내용이 같아도). 브리핑이
+    generated_at·runs 시각으로 수집기 실행 여부를 감시하기 때문이다.
+  - archive 파일은 generated_at·generated_by만 다르면 다시 쓰지 않는다
+    (안 바뀐 거래일 파일이 매번 diff에 올라오지 않게).
 
 토큰:
   remote URL·.git/config에 저장하지 않는다. push할 때만 GIT_ASKPASS 스크립트
@@ -226,8 +228,9 @@ def same_content(old_text: Optional[str], new_obj: dict) -> bool:
     return isinstance(old, dict) and _stable(old) == _stable(new_obj)
 
 
-def write_files(repo: Path, files: dict[str, dict]) -> list[str]:
-    """검증 후 내용이 바뀐 파일만 쓴다. 바뀐 경로 목록 반환.
+def write_files(repo: Path, files: dict[str, dict],
+                always: tuple[str, ...] = (LATEST,)) -> list[str]:
+    """검증 후 쓴다. always 경로는 항상, 나머지는 내용이 바뀐 것만. 쓴 경로 반환.
 
     모든 파일을 먼저 직렬화·검증한 뒤에 쓰기 시작한다 (하나라도 실패하면 0개).
     """
@@ -236,7 +239,7 @@ def write_files(repo: Path, files: dict[str, dict]) -> list[str]:
     for rel, text in texts.items():
         p = repo / rel
         old = p.read_text(encoding="utf-8") if p.exists() else None
-        if same_content(old, files[rel]):
+        if rel not in always and same_content(old, files[rel]):
             continue
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
@@ -351,14 +354,6 @@ class MarketDataPublisher:
             self._git("pull", "--rebase", url, self.branch, env=env)
             self._git("push", url, f"HEAD:{self.branch}", env=env)
 
-    def _unpushed(self) -> bool:
-        """origin/<branch>보다 앞선 로컬 커밋이 있으면 True (지난 push 실패분)."""
-        try:
-            out = self._git("rev-list", "--count", f"origin/{self.branch}..HEAD")
-            return int(out.strip() or "0") > 0
-        except (PushError, ValueError):
-            return False
-
     # --------------------------------------------------------------
     def publish(self, label: str, generated_by: str,
                 runs_update: Optional[dict] = None,
@@ -380,22 +375,20 @@ class MarketDataPublisher:
             finally:
                 conn.close()
             res.changed = write_files(self.path, files)
-            if res.changed:
-                self._git("add", "--", *res.changed)
-                res.commit_message = f"data: {label} {now.strftime('%H:%M')}"
-                self._git("-c", "user.name=kospi-analyzer",
-                          "-c", "user.email=kospi-analyzer@users.noreply.github.com",
-                          "commit", "-q", "-m", res.commit_message)
-                res.committed = True
-            elif not self._unpushed():
-                logger.info("market_json: 내용 변경 없음 → commit·push 생략")
-                return res
+            # 매 실행 commit (실행 기록 = 커밋). 같은 초 재실행처럼 바이트가
+            # 같아도 --allow-empty로 남긴다. 지난 push 실패분도 함께 push된다.
+            self._git("add", "--", *res.changed)
+            res.commit_message = f"data: {label} {now.strftime('%H:%M')}"
+            self._git("-c", "user.name=kospi-analyzer",
+                      "-c", "user.email=kospi-analyzer@users.noreply.github.com",
+                      "commit", "-q", "--allow-empty", "-m", res.commit_message)
+            res.committed = True
             self._push()
-            # 원격 추적 ref를 push한 커밋으로 맞춘다 (다음 실행의 미push 판정용)
+            # 원격 추적 ref를 push한 커밋으로 맞춘다
             self._git("update-ref", f"refs/remotes/origin/{self.branch}", "HEAD")
             res.pushed = True
             logger.info("market_json: push 완료 (%s, 파일 %d)",
-                        res.commit_message or "미push 커밋", len(res.changed))
+                        res.commit_message, len(res.changed))
         except PushError as e:
             res.error = str(e)
         except Exception as e:   # JSON 검증 실패·DB 오류 등

@@ -114,7 +114,8 @@ deploy/, Dockerfile, docker-compose.yml               배포
   - FRED lag: (최신 관측일, 기준일] 미국 거래일 수. 달력 = DB 미국 거래일 ∪ `runs.us_last.us_calendar`(마지막 미국장 실행의 KIS 지수 날짜). 기준일 = `us_last.ref_date` 또는 DB 최신 미국 거래일. stale = lag ≥ `us_snapshot.STALE_LAG`(2)
   - `archive/kr/YYYY-MM-DD.json` (창 안 거래일 전부), `archive/us/YYYY-MM-DD.json` (미국 거래일 ∪ FRED 관측일, `metrics` + `fred`)
 - `runs`는 기존 latest.json에서 이어받고 이번 잡 것만 교체 (`kr_run_summary`/`us_run_summary`: at, job, 날짜, succeeded_count, failed_metrics)
-- `write_files`: 전 파일 `serialize`(allow_nan=False + json.loads 재검증) 후 쓰기 시작 (하나라도 실패면 0개). generated_at·generated_by·runs.*.at만 다르면 "같음" → 파일 안 씀. 바뀐 파일 없고 미push 커밋도 없으면 commit·push 생략
+- `write_files(repo, files, always=(latest.json,))`: 전 파일 `serialize`(allow_nan=False + json.loads 재검증) 후 쓰기 시작 (하나라도 실패면 0개). latest.json은 항상 씀, archive는 generated_at·generated_by만 다르면 안 씀
+- **매 실행 commit·push** (`--allow-empty`, 내용 같아도). 브리핑이 generated_at·runs 시각으로 수집기 실행 여부를 감시하므로 생략하면 누락으로 오판. 하루 ~4커밋
 - `MarketDataPublisher.publish(label, generated_by, runs_update, now) -> PublishResult` — 커밋 `data: {kr|us|manual} {거래일} {HH:MM}` → push. push 실패 시 `pull --rebase` 후 1회 재시도. 성공 시 `update-ref refs/remotes/origin/main HEAD`
 - 토큰: remote URL·.git/config에 없음. push/pull 때만 임시 GIT_ASKPASS 스크립트 + git 프로세스 env `MARKET_DATA_REPO_TOKEN`. `credential.helper=` 비활성, `http.lowSpeed*`, timeout 120s. git 출력·예외·로그·텔레그램은 `redact()` + 모듈 logger 필터로 `***`
 - `publish_after_run(kind, job_id, rep)` — 실패 시 텔레그램 `데이터 리포 push 실패: <사유>` (예외 안 올림). `asyncio.to_thread`로 실행
@@ -171,7 +172,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 | test_kis_async.py / test_kis_sync_compat.py / test_kospi_index_parse.py / test_token_cache_permission.py | KIS 클라이언트 |
 | test_market_snapshot.py | 마감 수집기 (fixtures: tests/fixtures/kis/, tests/fixtures/ecos_usdkrw_1530.json) |
 | test_us_snapshot.py | 미국장 수집기 (fixtures: tests/fixtures/kis_us/, tests/fixtures/fred/) |
-| test_market_json.py | JSON 스키마, NULL 보존, 10거래일 제한, 동일 내용 commit 생략, runs 이어받기, push 재시도·실패 경고, 토큰 마스킹, 만료 알림 (push/pull mock) |
+| test_market_json.py | JSON 스키마, NULL 보존, 10거래일 제한, 데이터 그대로여도 매 실행 commit·push(archive는 미변경), runs 이어받기, push 재시도·실패 경고, 토큰 마스킹, 만료 알림 (push/pull mock) |
 | test_scheduler.py | 잡 = 백업 + 한국장 2개 + 미국장 2개(06:30/08:30) + 토큰 점검, job_id kwargs, 플래그 off 시 백업만 |
 | test_wal_checkpoint.py | WAL 체크포인트 |
 

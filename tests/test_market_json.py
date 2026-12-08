@@ -157,15 +157,38 @@ def test_window_limited_to_10_trading_days(repo, db_path):
     assert len(list((repo / "archive/kr").iterdir())) == 10
 
 
-def test_unchanged_content_skips_commit_and_push(repo, db_path):
+def test_unchanged_data_still_commits_and_pushes_latest(repo, db_path):
+    """DB가 그대로여도 매 실행 latest.json(generated_at·runs)을 commit·push한다.
+
+    브리핑이 generated_at·runs 시각으로 수집기 실행 여부를 감시하기 때문.
+    archive 파일은 내용이 같으면 다시 쓰지 않는다.
+    """
     git = FakeGit()
     p = _pub(repo, db_path, git)
     assert p.publish("kr", "a", now=NOW).committed
     n = _commits(repo)
-    res = p.publish("kr", "b", now=NOW + timedelta(minutes=5),
-                    runs_update={})
-    assert res.changed == [] and not res.committed and not res.pushed
-    assert _commits(repo) == n and git.count("push") == 1
+    archive_before = (repo / "archive/kr/2026-12-08.json").read_text()
+    later = NOW + timedelta(minutes=5)
+    rep = SimpleNamespace(run_at=later, trade_date="20261208",
+                          succeeded=["kospi_close"], failed={})
+    res = p.publish("kr", "market_snapshot_1650", now=later,
+                    runs_update={"kr_last": mj.kr_run_summary(rep, "market_snapshot_1650")})
+    assert res.changed == ["latest.json"] and res.committed and res.pushed
+    assert _commits(repo) == n + 1 and git.count("push") == 2
+    latest = json.loads((repo / "latest.json").read_text())
+    assert latest["generated_at"] == "2026-12-08T16:55:00+09:00"
+    assert latest["generated_by"] == "market_snapshot_1650"
+    assert latest["runs"]["kr_last"]["at"] == "2026-12-08T16:55:00+09:00"
+    assert (repo / "archive/kr/2026-12-08.json").read_text() == archive_before
+
+
+def test_same_second_rerun_still_commits(repo, db_path):
+    git = FakeGit()
+    p = _pub(repo, db_path, git)
+    p.publish("kr", "a", now=NOW)
+    n = _commits(repo)
+    res = p.publish("kr", "a", now=NOW)          # 바이트까지 같은 latest.json
+    assert res.committed and res.pushed and _commits(repo) == n + 1
 
 
 def test_runs_carried_forward_between_jobs(repo, db_path):
@@ -223,10 +246,11 @@ async def test_push_failure_sends_telegram_warning(repo, db_path, monkeypatch):
     assert sent == [f"데이터 리포 push 실패: {res.error}"]
     assert "Authentication failed" in sent[0]
 
-    # 다음 실행: 내용 변경 없어도 미push 커밋이 있으면 push 재시도
+    # 다음 실행: 새 커밋과 함께 지난 실패분도 push된다
     git2 = FakeGit()
-    res2 = _pub(repo, db_path, git2).publish("kr", "x", now=NOW)
-    assert res2.changed == [] and res2.pushed and git2.count("push") == 1
+    res2 = _pub(repo, db_path, git2).publish("kr", "x", now=NOW + timedelta(minutes=1))
+    assert res2.changed == ["latest.json"] and res2.pushed and git2.count("push") == 1
+    assert int(_real_git(["rev-list", "--count", "origin/main..HEAD"], repo).stdout) == 0
 
 
 @pytest.mark.asyncio
