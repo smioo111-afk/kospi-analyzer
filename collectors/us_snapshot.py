@@ -1,6 +1,6 @@
 """미국장 마감 수집기 (market_daily 테이블, 한국장 수집기와 같은 테이블).
 
-화~토 07:00 KST 실행, 08:30 재실행 (FRED 늦은 갱신 대비).
+화~토 06:30 KST 실행 (07:00 브리핑 전), 08:30 재실행 (FRED 늦은 갱신 대비).
 
 [KIS] trade_date = 응답의 미국 거래일 (실행일 아님)
   FHKST03030100 (N) 지수: us_comp(COMP), us_spx(SPX), us_dji(.DJI), us_sox(SOX)
@@ -469,8 +469,8 @@ class UsSnapshotCollector:
                             is_final=0 if d == newest else 1)
 
 
-async def scheduled_us_snapshot() -> None:
-    """APScheduler 진입점: 수집 후 텔레그램 요약 1건."""
+async def scheduled_us_snapshot(job_id: str = "us_snapshot_manual") -> None:
+    """APScheduler 진입점: 수집 후 텔레그램 요약 1건 + 데이터 리포 push."""
     from bot.telegram_bot import KOSPIBot
     from database.models import Database
 
@@ -486,3 +486,5 @@ async def scheduled_us_snapshot() -> None:
     text = rep.telegram_text()
     logger.info("us_snapshot 완료\n%s", text)
     await KOSPIBot().send_message(text)
+    from exporters.market_json import publish_after_run
+    await publish_after_run("us", job_id, rep)

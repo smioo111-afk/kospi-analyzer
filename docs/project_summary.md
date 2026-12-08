@@ -4,7 +4,8 @@
 > 스코어링·신호·손절·매수분류·공시영향·자가진단·포트폴리오 코드는
 > 태그 `v-scoring-final` / 브랜치 `archive/scoring-system` 에서 복원할 수 있다.
 > 현재 저장소는 **봇·스케줄러·KIS 수집·DB 백업 인프라**만 남아 있으며,
-> 한국장·미국장 마감 데이터 수집기가 `market_daily`에 적재한다.
+> 한국장·미국장 마감 데이터 수집기가 `market_daily`에 적재하고, 잡 직후
+> `exporters/market_json.py`가 JSON으로 데이터 리포(`MARKET_DATA_REPO`)에 push한다.
 
 채팅 컨텍스트 최적화용 단일 요약 문서. 머지 후 본 문서를 갱신해 일관성 유지.
 
@@ -19,11 +20,13 @@
 ## 1. 구조
 
 ```
-main.py                 진입점: 로깅, 스케줄러(16:30 백업, 15:45·16:50 마감 수집), 봇 기동
+main.py                 진입점: 로깅, 스케줄러(16:30 백업, 15:45·16:50 한국장, 06:30·08:30 미국장, 월 09:00 토큰 점검), 봇 기동
 bot/telegram_bot.py     KOSPIBot: /start /help, 에러 알림, IPv4 transport
 bot/formatter.py        MessageFormatter: 에러 메시지, 4096자 분할
 collectors/kis_api.py   KIS Open API 비동기 클라이언트 (+ sync 래퍼)
 collectors/market_snapshot.py  한국장 마감 수집기 → market_daily
+collectors/us_snapshot.py      미국장 마감 수집기 → market_daily
+exporters/market_json.py       market_daily → latest.json/archive → 데이터 리포 push
 scripts/probe/kis_probe.py     KIS TR 1회 호출 프로브 (작업 3 조사, 출력은 scripts/probe/out/)
 config/settings.py      KIS/DART/Telegram/Scheduler/Pipeline/DB/Log 설정, 필수 env 검증
 database/models.py      Database: 연결, WAL 체크포인트, 테이블 생성
@@ -39,7 +42,9 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `start_scheduler() -> AsyncIOScheduler` — 잡 등록 후 start, `get_jobs()`를 로그에 기록하고 scheduler 반환
   - `daily_auto_backup`: 평일 16:30 `tools.backup_db.scheduled_auto_backup` (misfire 1h)
   - `market_snapshot_1545`, `market_snapshot_1650`: 평일 `collectors.market_snapshot.scheduled_market_snapshot` (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`, misfire 30분, max_instances 1)
-  - `us_snapshot_0700`, `us_snapshot_0830`: 화~토 `collectors.us_snapshot.scheduled_us_snapshot` (`PipelineConfig.ENABLE_US_SNAPSHOT`, misfire 30분, max_instances 1)
+  - `us_snapshot_0630`, `us_snapshot_0830`: 화~토 `collectors.us_snapshot.scheduled_us_snapshot` (`PipelineConfig.ENABLE_US_SNAPSHOT`, misfire 30분, max_instances 1). 06:30 = 07:00 브리핑 전
+  - 수집 잡 4개는 `kwargs={"job_id": <잡 id>}` → `scheduled_*(job_id)` → 수집·텔레그램 후 `exporters.market_json.publish_after_run(kind, job_id, rep)`
+  - `market_data_token_check`: 월 09:00 `exporters.market_json.scheduled_token_expiry_check` (`ENABLE_MARKET_DATA_PUSH`)
 - `main()` — 스케줄러 단독 모드 (`python main.py`)
 - `run_bot()` — `python main.py --bot`. `validate_required_env()` → `KOSPIBot().build_app(post_init=start_scheduler)` → `run_polling(drop_pending_updates=True)`
 
@@ -100,6 +105,22 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - lag/stale: 보고 단계에서만 (DB 저장 방식 무관). 기준일 = KIS 지수 최신 미국 거래일. lag = (FRED 최신 관측일, 기준일] 구간의 미국 거래일 수, KIS 지수 일별 응답(최근 20일 조회) 날짜 목록으로 셈 (주말·공휴일 자동 제외). 관측일이 목록보다 오래되면 하한값 `lag ≥n`. stale 경고는 lag ≥ 2 (`STALE_LAG`). 기준일·관측일 없으면 "lag 판정불가"
 - 텔레그램: 성공/실패/실패 metric/revised/채움/거래일 불일치/시리즈별 "관측일 / lag n"/stale(lag≥2) 목록
 
+## 4-3. exporters/market_json.py — 데이터 리포 JSON export·push
+
+- 로컬 사본 `MarketDataConfig.LOCAL_PATH` (기본 `/root/kospianal/kospi-market-data`, 수동 clone). 리포 `MARKET_DATA_REPO`(owner/name, public), 토큰 `MARKET_DATA_REPO_TOKEN` (fine-grained PAT, REQUIRED 아님)
+- `build_payloads(conn, generated_at, generated_by, runs, window=10) -> {경로: obj}`
+  - `latest.json`: `schema_version`(1), `generated_at`(KST ISO), `generated_by`(잡 id / manual), `kr`·`us` = {거래일: {metric: {value, unit, source, tr_code, collected_at, is_final(bool), revised_from}}} 최근 10거래일·최신순, `fred` = {metric: {latest_obs_date, lag_trading_days, lag_lower_bound, stale, obs[최근 10]}}, `runs` = {kr_last, us_last}
+  - kr/us 구분은 metric 이름 집합 (market_snapshot.METRIC_BY_NAME / us_snapshot.KIS_METRICS). NULL 행은 `"value": null`. 값은 DB 원본 그대로
+  - FRED lag: (최신 관측일, 기준일] 미국 거래일 수. 달력 = DB 미국 거래일 ∪ `runs.us_last.us_calendar`(마지막 미국장 실행의 KIS 지수 날짜). 기준일 = `us_last.ref_date` 또는 DB 최신 미국 거래일. stale = lag ≥ `us_snapshot.STALE_LAG`(2)
+  - `archive/kr/YYYY-MM-DD.json` (창 안 거래일 전부), `archive/us/YYYY-MM-DD.json` (미국 거래일 ∪ FRED 관측일, `metrics` + `fred`)
+- `runs`는 기존 latest.json에서 이어받고 이번 잡 것만 교체 (`kr_run_summary`/`us_run_summary`: at, job, 날짜, succeeded_count, failed_metrics)
+- `write_files`: 전 파일 `serialize`(allow_nan=False + json.loads 재검증) 후 쓰기 시작 (하나라도 실패면 0개). generated_at·generated_by·runs.*.at만 다르면 "같음" → 파일 안 씀. 바뀐 파일 없고 미push 커밋도 없으면 commit·push 생략
+- `MarketDataPublisher.publish(label, generated_by, runs_update, now) -> PublishResult` — 커밋 `data: {kr|us|manual} {거래일} {HH:MM}` → push. push 실패 시 `pull --rebase` 후 1회 재시도. 성공 시 `update-ref refs/remotes/origin/main HEAD`
+- 토큰: remote URL·.git/config에 없음. push/pull 때만 임시 GIT_ASKPASS 스크립트 + git 프로세스 env `MARKET_DATA_REPO_TOKEN`. `credential.helper=` 비활성, `http.lowSpeed*`, timeout 120s. git 출력·예외·로그·텔레그램은 `redact()` + 모듈 logger 필터로 `***`
+- `publish_after_run(kind, job_id, rep)` — 실패 시 텔레그램 `데이터 리포 push 실패: <사유>` (예외 안 올림). `asyncio.to_thread`로 실행
+- 토큰 만료: `fetch_token_expiration()` = `GET api.github.com/repos/{repo}` 응답 헤더 `github-authentication-token-expiration`. `expiry_notice()` 만료 30일 미만이면 `⚠️ … (D-n)`, 지나면 `⛔ 만료됨`. 월요일 잡이므로 매주 1회. 현재 토큰 만료 2027-12-07 15:00 UTC
+- 수동: `python -m exporters.market_json`
+
 ## 5. database/models.py
 
 - `Database(db_path=None)` — 기본 `DBConfig.DB_PATH`
@@ -126,16 +147,18 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `FREDConfig` — API_KEY(`FRED_API_KEY`, 필수 아님), BASE_URL
 - `TelegramConfig` — BOT_TOKEN, CHAT_ID, ERROR_CHAT_ID, MAX_MESSAGE_LENGTH 4000, `allowed_chat_ids()`
 - `SchedulerConfig` — TIMEZONE (기본 Asia/Seoul). 나머지 시각 상수는 과거 파이프라인용으로 현재 미사용
-- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = True`, `MARKET_SNAPSHOT_TIMES = ((15,45),(16,50))`, `ENABLE_US_SNAPSHOT = True`, `US_SNAPSHOT_TIMES = ((7,0),(8,30))`, `KIS_PAPER_RATE_PER_SEC = 2`
+- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = True`, `MARKET_SNAPSHOT_TIMES = ((15,45),(16,50))`, `ENABLE_US_SNAPSHOT = True`, `US_SNAPSHOT_TIMES = ((6,30),(8,30))`, `ENABLE_MARKET_DATA_PUSH = True`, `KIS_PAPER_RATE_PER_SEC = 2`
+- `MarketDataConfig` — REPO, TOKEN, LOCAL_PATH, BRANCH main, WINDOW_DAYS 10, TOKEN_EXPIRY_WARN_DAYS 30, TOKEN_CHECK_TIME (9,0)
 - `DBConfig` — DB_PATH, HISTORY_RETENTION_DAYS 365
 - `LogConfig` — LEVEL, LOG_DIR `logs`, 10MB×5
 - `REQUIRED_ENV_VARS` / `validate_required_env()` — KIS_APP_KEY, KIS_APP_SECRET, DART_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID. 비거나 공백이면 `EnvironmentError`
 
 ## 8. 운영
 
-- 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업, 화~토 07:00·08:30 미국장 마감 수집
+- 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업, 화~토 06:30·08:30 미국장 마감 수집, 월 09:00 데이터 리포 토큰 만료 점검. 수집 잡 직후 데이터 리포 push
+- 데이터 리포 raw: `https://raw.githubusercontent.com/<MARKET_DATA_REPO>/main/latest.json`. kospi-analyzer 자체는 push하지 않음 (작업 6 지시)
 - 봇 재시작은 사용자 지시 후에만. 15:45~16:15는 피한다 (과거 분석 사이클 관례)
-- 네트워크: IPv6 경로가 간헐적으로 TLS에서 멈춤 (2026-12-08 09:05 실패, 09:20 정상) → 텔레그램은 IPv4 강제. KIS·DART·FRED는 AAAA 레코드가 없어 원래 IPv4 전용. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
+- 네트워크: IPv6 경로가 간헐적으로 TLS에서 멈춤 (2026-12-08 09:05 실패, 09:20 정상) → 텔레그램은 IPv4 강제. KIS·DART·FRED·github.com·api.github.com은 AAAA 레코드가 없어 원래 IPv4 전용. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
 
 ## 9. 테스트
 
@@ -148,7 +171,8 @@ deploy/, Dockerfile, docker-compose.yml               배포
 | test_kis_async.py / test_kis_sync_compat.py / test_kospi_index_parse.py / test_token_cache_permission.py | KIS 클라이언트 |
 | test_market_snapshot.py | 마감 수집기 (fixtures: tests/fixtures/kis/, tests/fixtures/ecos_usdkrw_1530.json) |
 | test_us_snapshot.py | 미국장 수집기 (fixtures: tests/fixtures/kis_us/, tests/fixtures/fred/) |
-| test_scheduler.py | 잡 = 백업 + 한국장 2개 + 미국장 2개, 플래그 off 시 백업만 |
+| test_market_json.py | JSON 스키마, NULL 보존, 10거래일 제한, 동일 내용 commit 생략, runs 이어받기, push 재시도·실패 경고, 토큰 마스킹, 만료 알림 (push/pull mock) |
+| test_scheduler.py | 잡 = 백업 + 한국장 2개 + 미국장 2개(06:30/08:30) + 토큰 점검, job_id kwargs, 플래그 off 시 백업만 |
 | test_wal_checkpoint.py | WAL 체크포인트 |
 
 ## 10. 마일스톤
@@ -156,4 +180,5 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - 2026-05-28: 추세 추종(Trend Score) 전환
 - 2026-12-08: 스코어링 정기 잡 비활성화 → 스코어링 코드 삭제, `v-scoring-final` 태그로 아카이브. 텔레그램 IPv4 강제
 - 2026-12-08: 한국장 마감 수집기 (market_daily)
-- 다음: 미국장 수집기 (FRED 포함)
+- 2026-12-08: 미국장 수집기 (FRED 포함)
+- 2026-12-08: 수집 결과 JSON export + 데이터 리포 자동 push, 미국장 수집 07:00 → 06:30

@@ -655,8 +655,11 @@ class MarketSnapshotCollector:
             self.db.upsert_market_daily(row)
 
 
-async def scheduled_market_snapshot() -> None:
-    """APScheduler 진입점: 수집 후 텔레그램 요약 1건 (비영업일은 무발송)."""
+async def scheduled_market_snapshot(job_id: str = "market_snapshot_manual") -> None:
+    """APScheduler 진입점: 수집 후 텔레그램 요약 1건 (비영업일은 무발송).
+
+    수집 직후 market_daily → JSON → 데이터 리포 push (exporters.market_json).
+    """
     from bot.telegram_bot import KOSPIBot
     from database.models import Database
 
@@ -674,3 +677,5 @@ async def scheduled_market_snapshot() -> None:
     text = rep.telegram_text()
     logger.info("market_snapshot 완료\n%s", text)
     await KOSPIBot().send_message(text)
+    from exporters.market_json import publish_after_run
+    await publish_after_run("kr", job_id, rep)

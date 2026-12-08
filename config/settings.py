@@ -93,17 +93,36 @@ class PipelineConfig:
     ENABLE_MARKET_SNAPSHOT: 한국장 마감 수집기 (collectors/market_snapshot.py).
         평일 15:45(당일 잠정치), 16:50(브리핑 직전 갱신) 실행, 영업일만 수집.
     ENABLE_US_SNAPSHOT: 미국장 마감 수집기 (collectors/us_snapshot.py).
-        화~토 07:00, 08:30(FRED 늦은 갱신 대비) 실행.
+        화~토 06:30(07:00 브리핑 전), 08:30(FRED 늦은 갱신 대비) 실행.
+    ENABLE_MARKET_DATA_PUSH: 수집 잡 직후 market_daily → JSON → 데이터 리포 push
+        (exporters/market_json.py). 리포·토큰이 비면 export만 생략한다.
     16:30 DB 백업 잡은 플래그와 무관하게 항상 등록된다.
     """
     ENABLE_MARKET_SNAPSHOT: bool = True
     MARKET_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((15, 45), (16, 50))
     # 미국장 마감 수집기 (collectors/us_snapshot.py). 화~토 KST.
     ENABLE_US_SNAPSHOT: bool = True
-    US_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((7, 0), (8, 30))
+    US_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((6, 30), (8, 30))
+    ENABLE_MARKET_DATA_PUSH: bool = True
     # 모의투자 서버 초당 호출 한도. KIS 공식 예제(kis_auth.py)의 모의 0.5초
     # 간격과 같다. 실전 서버는 KISConfig.RATE_LIMIT_PER_SEC를 쓴다.
     KIS_PAPER_RATE_PER_SEC: int = 2
+
+
+class MarketDataConfig:
+    """마감 데이터 JSON 리포 (exporters/market_json.py).
+
+    TOKEN은 push·만료 조회 때만 git 프로세스 환경변수(GIT_ASKPASS)와 HTTP 헤더로
+    넘긴다. remote URL·.git/config에 저장하지 않는다. REQUIRED_ENV_VARS 아님.
+    """
+    REPO: str = os.getenv("MARKET_DATA_REPO", "").strip()
+    TOKEN: str = os.getenv("MARKET_DATA_REPO_TOKEN", "").strip()
+    LOCAL_PATH: str = os.getenv(
+        "MARKET_DATA_LOCAL_PATH", str(_project_root.parent / "kospi-market-data"))
+    BRANCH: str = "main"
+    WINDOW_DAYS: int = 10            # latest.json kr/us 거래일 수, FRED 관측치 수
+    TOKEN_EXPIRY_WARN_DAYS: int = 30 # 만료 30일 전부터 매주 월요일 알림
+    TOKEN_CHECK_TIME: tuple[int, int] = (9, 0)   # 월요일 KST
 
 
 class DBConfig:

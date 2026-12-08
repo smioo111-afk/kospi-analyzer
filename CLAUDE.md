@@ -4,9 +4,9 @@
 
 ## 프로젝트 개요
 
-KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` 태그(브랜치 `archive/scoring-system`)로 아카이브됨 (2026-12-08). 한국장·미국장 마감 수집기 운영 중 (`collectors/market_snapshot.py`, `collectors/us_snapshot.py` → `market_daily`).
+KOSPI 분석 봇 인프라. 종목 스코어링 시스템은 `v-scoring-final` 태그(브랜치 `archive/scoring-system`)로 아카이브됨 (2026-12-08). 한국장·미국장 마감 수집기 운영 중 (`collectors/market_snapshot.py`, `collectors/us_snapshot.py` → `market_daily`). 잡 직후 `exporters/market_json.py`가 JSON을 데이터 리포(`MARKET_DATA_REPO`, 로컬 `/root/kospianal/kospi-market-data`)에 push.
 - DB: SQLite (`data/kospi_analyzer.db`, WAL mode)
-- 봇: Telegram (/start, /help + 알림 발송). 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업, 화~토 07:00·08:30 미국장 마감 수집
+- 봇: Telegram (/start, /help + 알림 발송). 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업, 화~토 06:30·08:30 미국장 마감 수집, 월 09:00 데이터 리포 토큰 만료 점검
 - 외부 API: KIS (모의투자 키, 초당 2건), ECOS (`ECOS_API_KEY`), FRED (`FRED_API_KEY`)
 - 네트워크: 서버 IPv6 경로가 간헐적으로 TLS에서 멈춤 → 텔레그램 요청은 `bot/telegram_bot.py:_ipv4_request()`로 IPv4 강제
 
@@ -73,5 +73,6 @@ raw URL은 동일 유지되므로 채팅 Claude에서는 자동으로 최신 fet
 | 스케줄 잡 | `main.py:start_scheduler` |
 | KIS API | `collectors/kis_api.py` |
 | 마감 수집기 | `collectors/market_snapshot.py` (한국), `collectors/us_snapshot.py` (미국) |
+| 데이터 리포 export | `exporters/market_json.py` (수동: `python -m exporters.market_json`) |
 | KIS TR 프로브 | `scripts/probe/kis_probe.py` |
 | DB 백업 | `tools/backup_db.py` |

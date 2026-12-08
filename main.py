@@ -3,7 +3,8 @@
 
 APScheduler 기반 정기 잡 + 텔레그램 봇 기동.
 현재 등록 잡: 16:30 자동 DB 백업, 15:45·16:50 한국장 마감 수집 (평일),
-07:00·08:30 미국장 마감 수집 (화~토).
+06:30·08:30 미국장 마감 수집 (화~토), 월 09:00 데이터 리포 토큰 만료 점검.
+각 수집 잡은 끝난 직후 JSON을 데이터 리포에 push한다 (exporters/market_json.py).
 
 스코어링 파이프라인(AnalysisPipeline, 15:40 분석 / 00:00 공시 모니터 /
 16:00 자가 진단 / 월간 성과 리포트 / 샘플 알림)은 v-scoring-final 태그로
@@ -151,6 +152,7 @@ def start_scheduler() -> AsyncIOScheduler:
                     timezone=SchedulerConfig.TIMEZONE,
                 ),
                 id=f"market_snapshot_{hour:02d}{minute:02d}",
+                kwargs={"job_id": f"market_snapshot_{hour:02d}{minute:02d}"},
                 name=f"한국장 마감 수집 {hour:02d}:{minute:02d}",
                 misfire_grace_time=1800,
                 coalesce=True,
@@ -159,7 +161,7 @@ def start_scheduler() -> AsyncIOScheduler:
             logger.info("스케줄러 등록: 평일 %02d:%02d 한국장 마감 수집",
                         hour, minute)
 
-    # 미국장 마감 수집 (화~토 07:00, 08:30 재실행). 휴장 판정은 잡 내부.
+    # 미국장 마감 수집 (화~토 06:30, 08:30 재실행). 휴장 판정은 잡 내부.
     if PipelineConfig.ENABLE_US_SNAPSHOT:
         from collectors.us_snapshot import scheduled_us_snapshot
         for hour, minute in PipelineConfig.US_SNAPSHOT_TIMES:
@@ -171,6 +173,7 @@ def start_scheduler() -> AsyncIOScheduler:
                     timezone=SchedulerConfig.TIMEZONE,
                 ),
                 id=f"us_snapshot_{hour:02d}{minute:02d}",
+                kwargs={"job_id": f"us_snapshot_{hour:02d}{minute:02d}"},
                 name=f"미국장 마감 수집 {hour:02d}:{minute:02d}",
                 misfire_grace_time=1800,
                 coalesce=True,
@@ -178,6 +181,23 @@ def start_scheduler() -> AsyncIOScheduler:
             )
             logger.info("스케줄러 등록: 화~토 %02d:%02d 미국장 마감 수집",
                         hour, minute)
+
+    # 데이터 리포 토큰 만료 점검 (월요일). 만료 30일 전부터 텔레그램 알림.
+    if PipelineConfig.ENABLE_MARKET_DATA_PUSH:
+        from config.settings import MarketDataConfig
+        from exporters.market_json import scheduled_token_expiry_check
+        th, tm = MarketDataConfig.TOKEN_CHECK_TIME
+        scheduler.add_job(
+            scheduled_token_expiry_check,
+            CronTrigger(hour=th, minute=tm, day_of_week="mon",
+                        timezone=SchedulerConfig.TIMEZONE),
+            id="market_data_token_check",
+            name="데이터 리포 토큰 만료 점검",
+            misfire_grace_time=3600,
+            coalesce=True,
+            max_instances=1,
+        )
+        logger.info("스케줄러 등록: 월 %02d:%02d 데이터 리포 토큰 만료 점검", th, tm)
 
     scheduler.start()
     for job in scheduler.get_jobs():
