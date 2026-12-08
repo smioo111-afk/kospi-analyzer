@@ -1,0 +1,80 @@
+{
+ "name": "us_idx_SPX",
+ "tr_id": "FHKST03030100",
+ "path": "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "N",
+  "FID_INPUT_ISCD": "SPX",
+  "FID_INPUT_DATE_1": "20261201",
+  "FID_INPUT_DATE_2": "20261208",
+  "FID_PERIOD_DIV_CODE": "D"
+ },
+ "http": 200,
+ "elapsed": 0.32,
+ "called_at": "2026-12-08T10:09:55",
+ "body": {
+  "output1": {
+   "ovrs_nmix_prdy_vrss": "-74.53",
+   "prdy_vrss_sign": "5",
+   "prdy_ctrt": "-1.02",
+   "ovrs_nmix_prdy_clpr": "7297.07",
+   "acml_vol": "0",
+   "hts_kor_isnm": "S&P500",
+   "ovrs_nmix_prpr": "7222.54",
+   "stck_shrn_iscd": "SPX",
+   "ovrs_prod_oprc": "7259.10",
+   "ovrs_prod_hgpr": "7265.63",
+   "ovrs_prod_lwpr": "7200.67"
+  },
+  "output2": [
+   {
+    "stck_bsop_date": "20261207",
+    "ovrs_nmix_prpr": "7222.54",
+    "ovrs_nmix_oprc": "7259.10",
+    "ovrs_nmix_hgpr": "7265.63",
+    "ovrs_nmix_lwpr": "7200.67",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261204",
+    "ovrs_nmix_prpr": "7297.07",
+    "ovrs_nmix_oprc": "7351.69",
+    "ovrs_nmix_hgpr": "7372.14",
+    "ovrs_nmix_lwpr": "7269.20",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261203",
+    "ovrs_nmix_prpr": "7405.98",
+    "ovrs_nmix_oprc": "7356.76",
+    "ovrs_nmix_hgpr": "7421.78",
+    "ovrs_nmix_lwpr": "7345.47",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261202",
+    "ovrs_nmix_prpr": "7401.26",
+    "ovrs_nmix_oprc": "7390.68",
+    "ovrs_nmix_hgpr": "7427.36",
+    "ovrs_nmix_lwpr": "7381.75",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261201",
+    "ovrs_nmix_prpr": "7404.20",
+    "ovrs_nmix_oprc": "7368.47",
+    "ovrs_nmix_hgpr": "7417.36",
+    "ovrs_nmix_lwpr": "7350.23",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   }
+  ],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

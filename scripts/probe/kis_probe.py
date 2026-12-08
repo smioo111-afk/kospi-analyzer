@@ -69,6 +69,17 @@ for excd, sym in (("NAS", "NVDA"), ("NYS", "TSM"), ("NAS", "AVGO"), ("NAS", "MU"
     P[f"ovs_daily_{sym}"] = (OV + "dailyprice", "HHDFS76240000", {"AUTH": "", "EXCD": excd, "SYMB": sym, "GUBN": "0", "BYMD": "", "MODP": "1"})
     P[f"ovs_price_{sym}"] = (OV + "price", "HHDFS00000300", {"AUTH": "", "EXCD": excd, "SYMB": sym})
 
+# 작업 5: 미국장 종목·ETF (dailyprice) + 거래소 오지정 응답
+US_STOCKS = (("NAS", "NVDA"), ("NAS", "AVGO"), ("NAS", "MU"), ("NAS", "CRWV"),
+             ("NYS", "TSM"), ("NYS", "ORCL"))
+US_ETFS = ("XLK", "XLE", "XLF", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE",
+           "XLC", "EWY", "SPY", "RSP")
+for excd, sym in US_STOCKS + tuple(("AMS", e) for e in US_ETFS) + (
+        ("NAS", "SPY"), ("NYS", "SPY"), ("NAS", "TSM")):
+    P[f"us_daily_{sym}_{excd}"] = (OV + "dailyprice", "HHDFS76240000", {"AUTH": "", "EXCD": excd, "SYMB": sym, "GUBN": "0", "BYMD": "", "MODP": "1"})
+for code in ("COMP", "SPX", ".DJI", "SOX"):
+    P[f"us_idx_{code.strip('.')}"] = (OV + "inquire-daily-chartprice", "FHKST03030100", {"FID_COND_MRKT_DIV_CODE": "N", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": D7, "FID_INPUT_DATE_2": TODAY, "FID_PERIOD_DIV_CODE": "D"})
+
 
 def main() -> None:
     names = [a for a in sys.argv[1:] if not a.isdigit()] or list(P)

@@ -48,6 +48,13 @@ class ECOSConfig:
     BASE_URL: str = "https://ecos.bok.or.kr/api"
 
 
+class FREDConfig:
+    """FRED API (미국 금리·스프레드·달러). REQUIRED_ENV_VARS에 넣지 않는다 —
+    키가 비면 FRED metric만 NULL."""
+    API_KEY: str = os.getenv("FRED_API_KEY", "")
+    BASE_URL: str = "https://api.stlouisfed.org/fred"
+
+
 class TelegramConfig:
     BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -85,10 +92,15 @@ class PipelineConfig:
 
     ENABLE_MARKET_SNAPSHOT: 한국장 마감 수집기 (collectors/market_snapshot.py).
         평일 15:45(당일 잠정치), 16:50(브리핑 직전 갱신) 실행, 영업일만 수집.
+    ENABLE_US_SNAPSHOT: 미국장 마감 수집기 (collectors/us_snapshot.py).
+        화~토 07:00, 08:30(FRED 늦은 갱신 대비) 실행.
     16:30 DB 백업 잡은 플래그와 무관하게 항상 등록된다.
     """
     ENABLE_MARKET_SNAPSHOT: bool = True
     MARKET_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((15, 45), (16, 50))
+    # 미국장 마감 수집기 (collectors/us_snapshot.py). 화~토 KST.
+    ENABLE_US_SNAPSHOT: bool = True
+    US_SNAPSHOT_TIMES: tuple[tuple[int, int], ...] = ((7, 0), (8, 30))
     # 모의투자 서버 초당 호출 한도. KIS 공식 예제(kis_auth.py)의 모의 0.5초
     # 간격과 같다. 실전 서버는 KISConfig.RATE_LIMIT_PER_SEC를 쓴다.
     KIS_PAPER_RATE_PER_SEC: int = 2

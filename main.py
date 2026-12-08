@@ -2,7 +2,8 @@
 메인 실행 모듈.
 
 APScheduler 기반 정기 잡 + 텔레그램 봇 기동.
-현재 등록 잡: 16:30 자동 DB 백업, 15:45·16:50 한국장 마감 수집 (평일).
+현재 등록 잡: 16:30 자동 DB 백업, 15:45·16:50 한국장 마감 수집 (평일),
+07:00·08:30 미국장 마감 수집 (화~토).
 
 스코어링 파이프라인(AnalysisPipeline, 15:40 분석 / 00:00 공시 모니터 /
 16:00 자가 진단 / 월간 성과 리포트 / 샘플 알림)은 v-scoring-final 태그로
@@ -156,6 +157,26 @@ def start_scheduler() -> AsyncIOScheduler:
                 max_instances=1,
             )
             logger.info("스케줄러 등록: 평일 %02d:%02d 한국장 마감 수집",
+                        hour, minute)
+
+    # 미국장 마감 수집 (화~토 07:00, 08:30 재실행). 휴장 판정은 잡 내부.
+    if PipelineConfig.ENABLE_US_SNAPSHOT:
+        from collectors.us_snapshot import scheduled_us_snapshot
+        for hour, minute in PipelineConfig.US_SNAPSHOT_TIMES:
+            scheduler.add_job(
+                scheduled_us_snapshot,
+                CronTrigger(
+                    hour=hour, minute=minute,
+                    day_of_week="tue-sat",
+                    timezone=SchedulerConfig.TIMEZONE,
+                ),
+                id=f"us_snapshot_{hour:02d}{minute:02d}",
+                name=f"미국장 마감 수집 {hour:02d}:{minute:02d}",
+                misfire_grace_time=1800,
+                coalesce=True,
+                max_instances=1,
+            )
+            logger.info("스케줄러 등록: 화~토 %02d:%02d 미국장 마감 수집",
                         hour, minute)
 
     scheduler.start()

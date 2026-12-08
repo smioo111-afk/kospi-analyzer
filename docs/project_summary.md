@@ -4,7 +4,7 @@
 > 스코어링·신호·손절·매수분류·공시영향·자가진단·포트폴리오 코드는
 > 태그 `v-scoring-final` / 브랜치 `archive/scoring-system` 에서 복원할 수 있다.
 > 현재 저장소는 **봇·스케줄러·KIS 수집·DB 백업 인프라**만 남아 있으며,
-> 다음 단계로 한국장·미국장 마감 데이터 수집기를 붙일 예정이다.
+> 한국장·미국장 마감 데이터 수집기가 `market_daily`에 적재한다.
 
 채팅 컨텍스트 최적화용 단일 요약 문서. 머지 후 본 문서를 갱신해 일관성 유지.
 
@@ -39,6 +39,7 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `start_scheduler() -> AsyncIOScheduler` — 잡 등록 후 start, `get_jobs()`를 로그에 기록하고 scheduler 반환
   - `daily_auto_backup`: 평일 16:30 `tools.backup_db.scheduled_auto_backup` (misfire 1h)
   - `market_snapshot_1545`, `market_snapshot_1650`: 평일 `collectors.market_snapshot.scheduled_market_snapshot` (`PipelineConfig.ENABLE_MARKET_SNAPSHOT`, misfire 30분, max_instances 1)
+  - `us_snapshot_0700`, `us_snapshot_0830`: 화~토 `collectors.us_snapshot.scheduled_us_snapshot` (`PipelineConfig.ENABLE_US_SNAPSHOT`, misfire 30분, max_instances 1)
 - `main()` — 스케줄러 단독 모드 (`python main.py`)
 - `run_bot()` — `python main.py --bot`. `validate_required_env()` → `KOSPIBot().build_app(post_init=start_scheduler)` → `run_polling(drop_pending_updates=True)`
 
@@ -82,6 +83,22 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `scheduled_market_snapshot()` — 실행 후 텔레그램 1건 (성공/실패/실패 metric/revised/채움). 비영업일 무발송
 - FX@KRW 종가 = 야간 포함 최종 종가(02:00, ECOS 731Y003/0000013과 일치). 15:30 종가는 ECOS 0000003 (usdkrw_1530)
 
+## 4-2. collectors/us_snapshot.py — 미국장 마감 수집기
+
+- `UsSnapshotCollector(db, kis_factory, fred_fetch, kis_key, fred_key, sleep).run(now) -> UsRunReport`. market_snapshot.py는 수정하지 않고 `_num`·`KST`·실패 사유 상수만 import
+- metric 53개: KIS 48 + FRED 5
+  - 지수 FHKST03030100(N): us_{comp,spx,dji,sox}_{close,chg_pct}. close = output2 최신 행, chg_pct = output1.prdy_ctrt (output1 현재가 = 최신 종가일 때만)
+  - 종목·ETF HHDFS76240000 dailyprice: us_{sym}_{close,chg_pct} (단위 USD, %). NVDA/AVGO/MU/CRWV(NAS), TSM/ORCL(NYS), XLK XLE XLF XLV XLY XLP XLI XLB XLU XLRE XLC EWY SPY RSP(AMS)
+  - 거래소가 틀리면 rt_cd=0 + output2 빈 배열 → 지정 거래소 → NAS→NYS→AMS 순 재시도, 최종 거래소를 tr_code에 (`HHDFS76240000/AMS`)
+  - FRED: DGS10→fred_dgs10, DFII10→fred_dfii10, BAMLH0A0HYM2→fred_hy_oas, BAMLC0A0CM→fred_ig_oas, DTWEXBGS→fred_usd_broad. 키 `FRED_API_KEY` (REQUIRED_ENV_VARS 아님, 비면 FRED만 NULL)
+  - **fred_usd_broad(DTWEXBGS, Nominal Broad U.S. Dollar Index, 2006-01=100)는 DXY(ICE 달러인덱스, 6개 통화)와 다른 지수다**
+  - DXY: KIS 해외 마스터(frgn_code.mst)에 코드 없음 → 미구현
+- trade_date: KIS = 응답의 미국 거래일(xymd/stck_bsop_date), FRED = 관측일. 실행일로 바꾸지 않음
+- 휴장: KIS 지수 최신 거래일 ≠ 직전 미국 영업일(실행일 기준 직전 평일)이면 KIS 저장 생략, FRED만 수집. 미국 공휴일 달력 없음 (공휴일은 날짜 불일치로 잡힘)
+- 저장: KIS 값은 장 마감 후라 is_final=1. FRED는 매 실행 최근 5개 관측치, 최신 관측치 is_final=0, 이전은 1. "."은 NULL (기존 값을 덮지 않음). 값 다르면 revised_from/revised_at (작업 4와 같은 규칙)
+- stale: 보고 단계에서만. 기준일 = KIS 지수 최신 미국 거래일, FRED 시리즈 최신 관측일(값 있는 것) < 기준일이면 stale. 지연 일수 상수 없음. 기준일·관측일 없으면 "판정불가"
+- 텔레그램: 성공/실패/실패 metric/revised/채움/거래일 불일치/FRED 최신 관측일·stale 목록
+
 ## 5. database/models.py
 
 - `Database(db_path=None)` — 기본 `DBConfig.DB_PATH`
@@ -105,16 +122,17 @@ deploy/, Dockerfile, docker-compose.yml               배포
 - `KISConfig` — APP_KEY/SECRET, BASE_URL(기본 모의 `openapivts…:29443`), RATE_LIMIT_PER_SEC 15, MAX_RETRIES 3
 - `DARTConfig` — API_KEY, BASE_URL (현재 사용 코드 없음, 수집기 확장 대비 보존)
 - `ECOSConfig` — API_KEY(`ECOS_API_KEY`), BASE_URL
+- `FREDConfig` — API_KEY(`FRED_API_KEY`, 필수 아님), BASE_URL
 - `TelegramConfig` — BOT_TOKEN, CHAT_ID, ERROR_CHAT_ID, MAX_MESSAGE_LENGTH 4000, `allowed_chat_ids()`
 - `SchedulerConfig` — TIMEZONE (기본 Asia/Seoul). 나머지 시각 상수는 과거 파이프라인용으로 현재 미사용
-- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = True`, `MARKET_SNAPSHOT_TIMES = ((15,45),(16,50))`, `KIS_PAPER_RATE_PER_SEC = 2`
+- `PipelineConfig` — `ENABLE_MARKET_SNAPSHOT = True`, `MARKET_SNAPSHOT_TIMES = ((15,45),(16,50))`, `ENABLE_US_SNAPSHOT = True`, `US_SNAPSHOT_TIMES = ((7,0),(8,30))`, `KIS_PAPER_RATE_PER_SEC = 2`
 - `DBConfig` — DB_PATH, HISTORY_RETENTION_DAYS 365
 - `LogConfig` — LEVEL, LOG_DIR `logs`, 10MB×5
 - `REQUIRED_ENV_VARS` / `validate_required_env()` — KIS_APP_KEY, KIS_APP_SECRET, DART_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID. 비거나 공백이면 `EnvironmentError`
 
 ## 8. 운영
 
-- 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업
+- 정기 잡: 평일 15:45·16:50 한국장 마감 수집, 16:30 DB 백업, 화~토 07:00·08:30 미국장 마감 수집
 - 봇 재시작은 사용자 지시 후에만. 15:45~16:15는 피한다 (과거 분석 사이클 관례)
 - 네트워크: IPv6 경로가 간헐적으로 TLS에서 멈춤 (2026-12-08 09:05 실패, 09:20 정상) → 텔레그램은 IPv4 강제. KIS·DART·FRED는 AAAA 레코드가 없어 원래 IPv4 전용. 새로 추가하는 HTTP 클라이언트(aiohttp 포함)도 IPv4 강제 여부를 확인할 것
 
@@ -128,7 +146,8 @@ deploy/, Dockerfile, docker-compose.yml               배포
 | test_env_example.py / test_env_validation.py | .env.example, 필수 env |
 | test_kis_async.py / test_kis_sync_compat.py / test_kospi_index_parse.py / test_token_cache_permission.py | KIS 클라이언트 |
 | test_market_snapshot.py | 마감 수집기 (fixtures: tests/fixtures/kis/, tests/fixtures/ecos_usdkrw_1530.json) |
-| test_scheduler.py | 잡 = 백업 + 마감 수집 2개, 플래그 off 시 백업만 |
+| test_us_snapshot.py | 미국장 수집기 (fixtures: tests/fixtures/kis_us/, tests/fixtures/fred/) |
+| test_scheduler.py | 잡 = 백업 + 한국장 2개 + 미국장 2개, 플래그 off 시 백업만 |
 | test_wal_checkpoint.py | WAL 체크포인트 |
 
 ## 10. 마일스톤

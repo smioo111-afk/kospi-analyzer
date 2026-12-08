@@ -1,0 +1,80 @@
+{
+ "name": "us_idx_SOX",
+ "tr_id": "FHKST03030100",
+ "path": "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+ "params": {
+  "FID_COND_MRKT_DIV_CODE": "N",
+  "FID_INPUT_ISCD": "SOX",
+  "FID_INPUT_DATE_1": "20261201",
+  "FID_INPUT_DATE_2": "20261208",
+  "FID_PERIOD_DIV_CODE": "D"
+ },
+ "http": 200,
+ "elapsed": 0.33,
+ "called_at": "2026-12-08T10:09:57",
+ "body": {
+  "output1": {
+   "ovrs_nmix_prdy_vrss": "-370.63",
+   "prdy_vrss_sign": "5",
+   "prdy_ctrt": "-3.96",
+   "ovrs_nmix_prdy_clpr": "9362.48",
+   "acml_vol": "0",
+   "hts_kor_isnm": "필라델피아 반도체지수",
+   "ovrs_nmix_prpr": "8991.85",
+   "stck_shrn_iscd": "SOX",
+   "ovrs_prod_oprc": "8993.27",
+   "ovrs_prod_hgpr": "9056.93",
+   "ovrs_prod_lwpr": "8835.48"
+  },
+  "output2": [
+   {
+    "stck_bsop_date": "20261207",
+    "ovrs_nmix_prpr": "8991.85",
+    "ovrs_nmix_oprc": "8993.27",
+    "ovrs_nmix_hgpr": "9056.93",
+    "ovrs_nmix_lwpr": "8835.48",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261204",
+    "ovrs_nmix_prpr": "9362.48",
+    "ovrs_nmix_oprc": "9478.19",
+    "ovrs_nmix_hgpr": "9539.64",
+    "ovrs_nmix_lwpr": "9278.78",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261203",
+    "ovrs_nmix_prpr": "10002.29",
+    "ovrs_nmix_oprc": "9708.29",
+    "ovrs_nmix_hgpr": "10093.44",
+    "ovrs_nmix_lwpr": "9669.74",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261202",
+    "ovrs_nmix_prpr": "9626.80",
+    "ovrs_nmix_oprc": "9694.20",
+    "ovrs_nmix_hgpr": "9786.01",
+    "ovrs_nmix_lwpr": "9498.89",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   },
+   {
+    "stck_bsop_date": "20261201",
+    "ovrs_nmix_prpr": "9883.19",
+    "ovrs_nmix_oprc": "9659.24",
+    "ovrs_nmix_hgpr": "9944.40",
+    "ovrs_nmix_lwpr": "9545.12",
+    "acml_vol": "0",
+    "mod_yn": "N"
+   }
+  ],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}
