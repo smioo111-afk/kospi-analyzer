@@ -1,0 +1,27 @@
+{
+ "name": "us_daily_IEF_AMS",
+ "tr_id": "HHDFS76240000",
+ "path": "/uapi/overseas-price/v1/quotations/dailyprice",
+ "params": {
+  "AUTH": "",
+  "EXCD": "AMS",
+  "SYMB": "IEF",
+  "GUBN": "0",
+  "BYMD": "",
+  "MODP": "1"
+ },
+ "http": 200,
+ "elapsed": 0.87,
+ "called_at": "2026-12-08T10:18:31",
+ "body": {
+  "output1": {
+   "rsym": "",
+   "zdiv": "",
+   "nrec": ""
+  },
+  "output2": [],
+  "rt_cd": "0",
+  "msg_cd": "MCA00000",
+  "msg1": "정상처리 되었습니다."
+ }
+}

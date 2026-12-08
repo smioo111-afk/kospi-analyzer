@@ -20,9 +20,10 @@
 휴장: KIS 지수 응답의 최신 미국 거래일이 직전 미국 영업일(실행일 기준 직전
 평일)이 아니면 휴장으로 보고 KIS 항목은 저장하지 않는다. FRED는 계속 수집.
 
-stale(지연): 보고 단계에서만 계산. KIS 지수 최신 미국 거래일을 기준일로,
-FRED 시리즈의 최신 관측일(값 있는 것)이 기준일보다 이전이면 stale.
-지연 일수를 가정하지 않는다.
+lag/stale: 보고 단계에서만 계산. 기준일 = KIS 지수 최신 미국 거래일.
+lag = (최신 관측일, 기준일] 구간에 있는 미국 거래일 수 (KIS 지수 일별 응답의
+날짜 목록으로 셈). FRED는 구조적으로 1거래일 지연이므로 stale 경고는 lag ≥ 2.
+관측일이 KIS 날짜 목록보다 오래되면 lag은 하한값(≥n)이다.
 """
 
 from __future__ import annotations
@@ -58,7 +59,9 @@ SYMBOLS: tuple[tuple[str, str], ...] = (
     ("TSM", "NYS"), ("ORCL", "NYS"),
     *((etf, "AMS") for etf in (
         "XLK", "XLE", "XLF", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE",
-        "XLC", "EWY", "SPY", "RSP")),
+        "XLC", "EWY", "SPY", "RSP",
+        # 신용·금리 당일 방향 (FRED는 1거래일 지연): HY·IG·10년물 대용
+        "HYG", "LQD", "IEF")),
 )
 # (metric, FRED series_id, 단위)
 FRED_SERIES: tuple[tuple[str, str, str], ...] = (
@@ -69,6 +72,8 @@ FRED_SERIES: tuple[tuple[str, str, str], ...] = (
     ("fred_usd_broad", "DTWEXBGS", "Index Jan 2006=100"),
 )
 FRED_LIMIT = 5
+STALE_LAG = 2            # lag ≥ 2 거래일이면 stale 경고 (1은 FRED 정상 지연)
+INDEX_WINDOW_DAYS = 20   # 지수 일별 조회 구간 (lag 계산용 거래일 목록)
 
 
 @dataclass(frozen=True)
@@ -113,6 +118,12 @@ def parse_us_index(body: dict) -> Optional[tuple[str, Optional[float], Optional[
     if close is not None and _num(o1.get("ovrs_nmix_prpr"), True) == close:
         chg = _num(o1.get("prdy_ctrt"))
     return latest["stck_bsop_date"], close, chg
+
+
+def index_dates(body: dict) -> list[str]:
+    """FHKST03030100 output2의 거래일 목록 (YYYYMMDD)."""
+    return [r["stck_bsop_date"] for r in body.get("output2") or []
+            if r.get("stck_bsop_date")]
 
 
 def parse_us_daily(body: dict) -> Optional[tuple[str, Optional[float], Optional[float]]]:
@@ -161,6 +172,7 @@ def previous_us_business_day(now: datetime) -> str:
 class UsRunReport:
     run_at: datetime
     ref_date: Optional[str] = None          # KIS 지수 최신 미국 거래일
+    us_dates: list[str] = field(default_factory=list)   # KIS 지수 응답의 거래일들
     expected_date: Optional[str] = None     # 직전 미국 영업일
     holiday: bool = False
     succeeded: list[str] = field(default_factory=list)
@@ -171,12 +183,25 @@ class UsRunReport:
     date_mismatch: dict[str, str] = field(default_factory=dict)
     fred_latest: dict[str, Optional[str]] = field(default_factory=dict)
 
-    def fred_stale(self) -> dict[str, Optional[bool]]:
-        """시리즈별 stale 여부. 기준일·관측일을 모르면 None (판정 불가)."""
-        out: dict[str, Optional[bool]] = {}
+    def fred_lag(self) -> dict[str, Optional[tuple[int, bool]]]:
+        """시리즈별 (lag 거래일 수, 하한값 여부). 기준일·관측일 모르면 None.
+
+        lag = (관측일, 기준일] 구간의 미국 거래일 수. 관측일이 KIS 날짜 목록의
+        가장 이른 날보다 이전이면 목록 밖 거래일을 셀 수 없어 하한값이다.
+        """
+        out: dict[str, Optional[tuple[int, bool]]] = {}
         for m, d in self.fred_latest.items():
-            out[m] = None if (d is None or self.ref_date is None) else d < self.ref_date
+            if d is None or self.ref_date is None or not self.us_dates:
+                out[m] = None
+                continue
+            n = sum(1 for x in self.us_dates if d < x <= self.ref_date)
+            out[m] = (n, d < min(self.us_dates))
         return out
+
+    def fred_stale(self) -> dict[str, Optional[bool]]:
+        """lag ≥ STALE_LAG면 True. 판정 불가면 None."""
+        return {m: (None if v is None else v[0] >= STALE_LAG)
+                for m, v in self.fred_lag().items()}
 
     def telegram_text(self) -> str:
         f = lambda d: f"{d[:4]}-{d[4:6]}-{d[6:]}" if d else "?"  # noqa: E731
@@ -197,13 +222,18 @@ class UsRunReport:
         if self.date_mismatch:
             lines.append("거래일 불일치: " + ", ".join(
                 f"{s}({md(d)})" for s, d in self.date_mismatch.items()))
-        stale = self.fred_stale()
-        lines.append("FRED 최신 관측일: " + ", ".join(
-            f"{m} {md(self.fred_latest[m])}"
-            + (" stale" if stale[m] else (" 판정불가" if stale[m] is None else ""))
-            for m in self.fred_latest))
-        st = [m for m, v in stale.items() if v]
-        lines.append("FRED stale: " + (", ".join(st) if st else "없음"))
+        lag = self.fred_lag()
+
+        def _lag(m):
+            if lag[m] is None:
+                return "lag 판정불가"
+            n, lower = lag[m]
+            return f"lag {'≥' if lower else ''}{n}"
+
+        lines.append("FRED 관측일: " + ", ".join(
+            f"{m} {md(self.fred_latest[m])} / {_lag(m)}" for m in self.fred_latest))
+        st = [m for m, v in self.fred_stale().items() if v]
+        lines.append(f"FRED stale(lag≥{STALE_LAG}): " + (", ".join(st) if st else "없음"))
         return "\n".join(lines)
 
 
@@ -294,9 +324,10 @@ class UsSnapshotCollector:
 
     async def _collect_indices(self, kis, rep, vals, fail) -> None:
         start = (datetime.strptime(rep.expected_date, "%Y%m%d")
-                 - timedelta(days=10)).strftime("%Y%m%d")
+                 - timedelta(days=INDEX_WINDOW_DAYS)).strftime("%Y%m%d")
         end = rep.run_at.strftime("%Y%m%d")
-        dates = []
+        dates: list[str] = []
+        all_dates: set[str] = set()
         for name, code in INDICES:
             body = await self._kis(kis, _OV + "inquire-daily-chartprice", TR_OVS_INDEX,
                                    {"FID_COND_MRKT_DIV_CODE": "N", "FID_INPUT_ISCD": code,
@@ -309,10 +340,12 @@ class UsSnapshotCollector:
                 continue
             d, close, chg = parsed
             dates.append(d)
+            all_dates.update(index_dates(body))
             tr = f"{TR_OVS_INDEX}/{code}"
             vals[f"{name}_close"] = (d, close, tr)
             vals[f"{name}_chg_pct"] = (d, chg, tr)
         rep.ref_date = max(dates) if dates else None
+        rep.us_dates = sorted(all_dates)
 
     async def _collect_symbols(self, kis, rep, vals, fail) -> None:
         for sym, first in SYMBOLS:

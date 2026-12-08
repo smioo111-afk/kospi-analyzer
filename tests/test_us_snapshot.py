@@ -42,8 +42,10 @@ def _base_responses() -> dict:
     r = {}
     for name, code in us.INDICES:
         r[("FHKST03030100", code)] = _kis(f"us_idx_{code.strip('.')}")
-    for sym, ex in us.SYMBOLS:
-        r[("HHDFS76240000", ex, sym)] = _kis(f"us_daily_{sym}_{ex}")
+    for sym, _first in us.SYMBOLS:
+        for ex in us.EXCHANGES:       # 실제로 받아 둔 거래소 응답만 (빈 응답 포함)
+            if (FIX / "kis_us" / f"us_daily_{sym}_{ex}.json").exists():
+                r[("HHDFS76240000", ex, sym)] = _kis(f"us_daily_{sym}_{ex}")
     return r
 
 
@@ -159,6 +161,8 @@ async def test_run_stores_kis_and_fred(db):
     assert _row(db, "2026-12-07", "us_nvda_chg_pct", "KIS")["value"] == -5.72
     assert _row(db, "2026-12-07", "us_xlk_close", "KIS")["tr_code"] == "HHDFS76240000/AMS"
     assert _row(db, "2026-12-07", "us_tsm_close", "KIS")["tr_code"] == "HHDFS76240000/NYS"
+    assert _row(db, "2026-12-07", "us_hyg_close", "KIS")["value"] == 76.16
+    assert _row(db, "2026-12-07", "us_lqd_chg_pct", "KIS")["value"] == -0.03
     # FRED: trade_date = 관측일, 최신 관측치만 잠정
     assert _row(db, "2026-12-04", "fred_dgs10", "FRED")["value"] == 5.01
     assert _row(db, "2026-12-04", "fred_dgs10", "FRED")["is_final"] == 0
@@ -244,19 +248,39 @@ async def test_fred_dot_without_row_stores_null(db):
 # stale
 # ----------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_stale_when_observation_before_reference(db):
+async def test_lag_one_is_normal_not_stale(db):
+    # 실응답: 관측일 12/04(금), 기준일 12/07(월) → 사이 거래일 12/07 하나 → lag 1
     c, _, _ = _collector(db)
     rep = await c.run(T_0700)
-    stale = rep.fred_stale()
+    assert rep.us_dates == ["20261201", "20261202", "20261203", "20261204", "20261207"]
     assert rep.fred_latest["fred_dgs10"] == "20261204" and rep.ref_date == "20261207"
-    assert all(stale.values())
+    assert all(v == (1, False) for v in rep.fred_lag().values())
+    assert not any(rep.fred_stale().values())
     text = rep.telegram_text()
-    assert "fred_dgs10 12-04 stale" in text
-    assert "FRED stale: fred_dgs10, fred_dfii10, fred_hy_oas, fred_ig_oas, fred_usd_broad" in text
+    assert "fred_dgs10 12-04 / lag 1" in text and "fred_usd_broad 12-04 / lag 1" in text
+    assert "FRED stale(lag≥2): 없음" in text
 
 
 @pytest.mark.asyncio
-async def test_not_stale_when_observation_equals_reference(db):
+async def test_lag_counts_trading_days_not_calendar_days(db):
+    # 12/03 관측 → (12/03, 12/07] 거래일 12/04, 12/07 = lag 2 (주말 미포함) → stale
+    def fred(sid, limit):
+        b = _fred(sid)
+        if sid == "DGS10":
+            b["observations"] = b["observations"][1:]
+        return b
+
+    c, _, _ = _collector(db, fred=fred)
+    rep = await c.run(T_0700)
+    assert rep.fred_lag()["fred_dgs10"] == (2, False)
+    assert rep.fred_stale()["fred_dgs10"] is True
+    assert rep.fred_stale()["fred_dfii10"] is False
+    assert "fred_dgs10 12-03 / lag 2" in rep.telegram_text()
+    assert "FRED stale(lag≥2): fred_dgs10" in rep.telegram_text()
+
+
+@pytest.mark.asyncio
+async def test_lag_zero_when_observation_equals_reference(db):
     def fred(sid, limit):
         b = _fred(sid)
         if sid == "DGS10":
@@ -265,9 +289,17 @@ async def test_not_stale_when_observation_equals_reference(db):
 
     c, _, _ = _collector(db, fred=fred)
     rep = await c.run(T_0700)
-    stale = rep.fred_stale()
-    assert stale["fred_dgs10"] is False and stale["fred_dfii10"] is True
-    assert "fred_dgs10 12-07," in rep.telegram_text()
+    assert rep.fred_lag()["fred_dgs10"] == (0, False)
+    assert "fred_dgs10 12-07 / lag 0" in rep.telegram_text()
+
+
+def test_lag_lower_bound_when_observation_older_than_kis_dates():
+    rep = us.UsRunReport(run_at=T_0700, ref_date="20261207",
+                         us_dates=["20261203", "20261204", "20261207"],
+                         fred_latest={"fred_dgs10": "20261120"})
+    assert rep.fred_lag()["fred_dgs10"] == (3, True)
+    assert rep.fred_stale()["fred_dgs10"] is True
+    assert "lag ≥3" in rep.telegram_text()
 
 
 # ----------------------------------------------------------------------
@@ -300,7 +332,7 @@ async def test_missing_fred_key_nulls_only_fred(db):
     assert all(r == R_NO_KEY for r in rep.failed.values())
     assert _row(db, "2026-12-07", "fred_dgs10", "FRED")["value"] is None   # 기준일 NULL 행
     assert _row(db, "2026-12-07", "us_spx_close", "KIS")["value"] == 7222.54
-    assert "판정불가" in rep.telegram_text()
+    assert "lag 판정불가" in rep.telegram_text()
 
 
 @pytest.mark.asyncio
@@ -336,3 +368,15 @@ async def test_kis_revision_on_rerun(db):
     r = _row(db, "2026-12-07", "us_mu_close", "KIS")
     assert r["value"] == 678.12 and r["revised_from"] == 670.0
     assert ("20261207", "us_mu_close", 670.0, 678.12) in rep.revised
+
+
+@pytest.mark.asyncio
+async def test_ief_falls_back_from_ams_to_nas(db):
+    # 실응답: IEF는 AMS·NYS에서 빈 응답, NAS에서 성공
+    c, kis, _ = _collector(db)
+    rep = await c.run(T_0700)
+    assert [k[1] for k in kis.calls if k[0] == "HHDFS76240000" and k[2] == "IEF"] == ["AMS", "NAS"]
+    assert rep.exchanges["IEF"] == "NAS"
+    r = _row(db, "2026-12-07", "us_ief_close", "KIS")
+    assert r["value"] == 90.97 and r["tr_code"] == "HHDFS76240000/NAS"
+    assert _row(db, "2026-12-07", "us_ief_chg_pct", "KIS")["value"] == 0.10

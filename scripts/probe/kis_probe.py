@@ -73,9 +73,9 @@ for excd, sym in (("NAS", "NVDA"), ("NYS", "TSM"), ("NAS", "AVGO"), ("NAS", "MU"
 US_STOCKS = (("NAS", "NVDA"), ("NAS", "AVGO"), ("NAS", "MU"), ("NAS", "CRWV"),
              ("NYS", "TSM"), ("NYS", "ORCL"))
 US_ETFS = ("XLK", "XLE", "XLF", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE",
-           "XLC", "EWY", "SPY", "RSP")
+           "XLC", "EWY", "SPY", "RSP", "HYG", "LQD", "IEF")
 for excd, sym in US_STOCKS + tuple(("AMS", e) for e in US_ETFS) + (
-        ("NAS", "SPY"), ("NYS", "SPY"), ("NAS", "TSM")):
+        ("NAS", "SPY"), ("NYS", "SPY"), ("NAS", "TSM"), ("NAS", "IEF"), ("NYS", "IEF")):
     P[f"us_daily_{sym}_{excd}"] = (OV + "dailyprice", "HHDFS76240000", {"AUTH": "", "EXCD": excd, "SYMB": sym, "GUBN": "0", "BYMD": "", "MODP": "1"})
 for code in ("COMP", "SPX", ".DJI", "SOX"):
     P[f"us_idx_{code.strip('.')}"] = (OV + "inquire-daily-chartprice", "FHKST03030100", {"FID_COND_MRKT_DIV_CODE": "N", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": D7, "FID_INPUT_DATE_2": TODAY, "FID_PERIOD_DIV_CODE": "D"})

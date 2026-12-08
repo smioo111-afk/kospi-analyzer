@@ -86,18 +86,19 @@ deploy/, Dockerfile, docker-compose.yml               배포
 ## 4-2. collectors/us_snapshot.py — 미국장 마감 수집기
 
 - `UsSnapshotCollector(db, kis_factory, fred_fetch, kis_key, fred_key, sleep).run(now) -> UsRunReport`. market_snapshot.py는 수정하지 않고 `_num`·`KST`·실패 사유 상수만 import
-- metric 53개: KIS 48 + FRED 5
+- metric 59개: KIS 54 + FRED 5
   - 지수 FHKST03030100(N): us_{comp,spx,dji,sox}_{close,chg_pct}. close = output2 최신 행, chg_pct = output1.prdy_ctrt (output1 현재가 = 최신 종가일 때만)
-  - 종목·ETF HHDFS76240000 dailyprice: us_{sym}_{close,chg_pct} (단위 USD, %). NVDA/AVGO/MU/CRWV(NAS), TSM/ORCL(NYS), XLK XLE XLF XLV XLY XLP XLI XLB XLU XLRE XLC EWY SPY RSP(AMS)
+  - 종목·ETF HHDFS76240000 dailyprice: us_{sym}_{close,chg_pct} (단위 USD, %). NVDA/AVGO/MU/CRWV(NAS), TSM/ORCL(NYS), XLK XLE XLF XLV XLY XLP XLI XLB XLU XLRE XLC EWY SPY RSP HYG LQD(AMS), IEF(AMS 지정 → 실제 NAS)
   - 거래소가 틀리면 rt_cd=0 + output2 빈 배열 → 지정 거래소 → NAS→NYS→AMS 순 재시도, 최종 거래소를 tr_code에 (`HHDFS76240000/AMS`)
   - FRED: DGS10→fred_dgs10, DFII10→fred_dfii10, BAMLH0A0HYM2→fred_hy_oas, BAMLC0A0CM→fred_ig_oas, DTWEXBGS→fred_usd_broad. 키 `FRED_API_KEY` (REQUIRED_ENV_VARS 아님, 비면 FRED만 NULL)
   - **fred_usd_broad(DTWEXBGS, Nominal Broad U.S. Dollar Index, 2006-01=100)는 DXY(ICE 달러인덱스, 6개 통화)와 다른 지수다**
+  - **FRED는 구조적으로 미국 1거래일 지연. 당일 신용·금리 방향은 HYG(HY 대용), LQD(IG 대용), IEF(10년물 대용)로 본다.**
   - DXY: KIS 해외 마스터(frgn_code.mst)에 코드 없음 → 미구현
 - trade_date: KIS = 응답의 미국 거래일(xymd/stck_bsop_date), FRED = 관측일. 실행일로 바꾸지 않음
 - 휴장: KIS 지수 최신 거래일 ≠ 직전 미국 영업일(실행일 기준 직전 평일)이면 KIS 저장 생략, FRED만 수집. 미국 공휴일 달력 없음 (공휴일은 날짜 불일치로 잡힘)
 - 저장: KIS 값은 장 마감 후라 is_final=1. FRED는 매 실행 최근 5개 관측치, 최신 관측치 is_final=0, 이전은 1. "."은 NULL (기존 값을 덮지 않음). 값 다르면 revised_from/revised_at (작업 4와 같은 규칙)
-- stale: 보고 단계에서만. 기준일 = KIS 지수 최신 미국 거래일, FRED 시리즈 최신 관측일(값 있는 것) < 기준일이면 stale. 지연 일수 상수 없음. 기준일·관측일 없으면 "판정불가"
-- 텔레그램: 성공/실패/실패 metric/revised/채움/거래일 불일치/FRED 최신 관측일·stale 목록
+- lag/stale: 보고 단계에서만 (DB 저장 방식 무관). 기준일 = KIS 지수 최신 미국 거래일. lag = (FRED 최신 관측일, 기준일] 구간의 미국 거래일 수, KIS 지수 일별 응답(최근 20일 조회) 날짜 목록으로 셈 (주말·공휴일 자동 제외). 관측일이 목록보다 오래되면 하한값 `lag ≥n`. stale 경고는 lag ≥ 2 (`STALE_LAG`). 기준일·관측일 없으면 "lag 판정불가"
+- 텔레그램: 성공/실패/실패 metric/revised/채움/거래일 불일치/시리즈별 "관측일 / lag n"/stale(lag≥2) 목록
 
 ## 5. database/models.py
 
